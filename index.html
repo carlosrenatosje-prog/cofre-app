@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Cofre de Senhas</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://api.pwnedpasswords.com https://cdn.jsdelivr.net; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icons/192.png"><link rel="apple-touch-icon" href="icons/180.png">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Cofre">
+<link rel="stylesheet" href="app.css?v=94f04f6e86">
+</head>
+<body>
+<div id="demo" class="demo hidden">Modo de teste local (dados ficam só neste navegador). No Google, os dados vão para a sua planilha.</div>
+
+<!-- ================= LOCK ================= -->
+<section id="lock">
+  <form class="lockbox" id="lockForm" autocomplete="off">
+    <div class="logo" data-i="lock"></div>
+    <h1 id="lockTitle">Cofre de Senhas</h1>
+    <p class="muted small" id="lockSub">Carregando…</p>
+    <div id="lockFields" class="hidden">
+      <label class="f" for="mp1">Senha mestra</label>
+      <div class="inp">
+        <input id="mp1" type="password" autocomplete="current-password" required>
+        <div class="tools"><button type="button" class="ib" data-eye="mp1" data-i="eye" title="Mostrar"></button></div>
+      </div>
+      <div id="newFields" class="hidden">
+        <div class="meter"><i id="mpMeter"></i></div>
+        <div class="small muted" id="mpLabel" style="margin-top:4px"></div>
+        <label class="f" for="mp2">Repita a senha mestra</label>
+        <input id="mp2" type="password" autocomplete="new-password">
+        <p class="small" style="color:var(--warn);margin:12px 0 0">⚠️ Não existe "esqueci a senha". Se perder a senha mestra, o cofre não abre mais. Anote num papel e guarde em casa.</p>
+      </div>
+      <div class="err" id="lockErr"></div>
+      <button class="btn primary" style="width:100%;margin-top:6px" id="lockBtn">Desbloquear</button>
+    </div>
+    <div id="pinFields" class="hidden">
+      <input id="pin" type="password" inputmode="numeric" autocomplete="off" aria-label="PIN" placeholder="••••">
+      <div class="err" id="pinErr"></div>
+      <div id="pinSpin" class="hidden small muted" style="text-align:center">Abrindo…</div>
+      <button type="button" class="btn ghost" id="usePw" style="width:100%;margin-top:6px">Usar a senha mestra</button>
+    </div>
+    <button type="button" class="btn hidden" id="bioBtn" style="width:100%;margin-top:8px">👆 Abrir com digital ou rosto</button>
+    <div id="linkFields" class="hidden">
+      <label class="f" for="linkCode">Código de conexão</label>
+      <textarea id="linkCode" rows="3" class="mono small" autocomplete="off" spellcheck="false" placeholder="cofreapp1.…"></textarea>
+      <div class="err" id="linkErr"></div>
+      <button type="button" class="btn primary" id="linkBtn" style="width:100%;margin-top:6px">Conectar</button>
+    </div>
+  </form>
+</section>
+
+<!-- ================= APP ================= -->
+<section id="app" class="hidden">
+  <header>
+    <div class="hwrap">
+      <div class="brand"><div class="logo" data-i="lock"></div><span id="brandName">Cofre</span></div>
+      <div class="search"><span data-i="search"></span><input id="q" type="search" placeholder="Buscar site, usuário, nota…  (Ctrl+K)" autocomplete="off"></div>
+      <button class="ib" id="btnHealth" title="Saúde das senhas" data-i="shield"></button>
+      <button class="ib" id="btnMenu" title="Configurações" data-i="gear"></button>
+      <button class="ib" id="btnLock" title="Bloquear agora" data-i="lock"></button>
+    </div>
+    <div class="chips" id="chips"></div>
+  </header>
+  <main>
+    <div id="hero" class="hero hidden"></div>
+    <div id="favs" class="favs hidden"></div>
+    <div class="bar">
+      <div class="muted small grow" id="count"></div>
+      <select id="sort" title="Ordenar">
+        <option value="used">Mais usadas</option>
+        <option value="az">A–Z</option>
+        <option value="recent">Editados recentemente</option>
+        <option value="old">Senha mais antiga</option>
+      </select>
+    </div>
+    <div class="list" id="list"></div>
+    <div class="empty hidden" id="empty"></div>
+  </main>
+  <button class="fab" id="fab" title="Adicionar (+)" data-i="plus"></button>
+  <div id="sync" class="sync hidden"></div>
+</section>
+
+<script src="pwa.js?v=94f04f6e86"></script>
+<script src="app.js?v=94f04f6e86"></script>
+</body>
+</html>
