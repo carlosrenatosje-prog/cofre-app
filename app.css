@@ -219,6 +219,16 @@ body.compact .card .sub{font-size:12px}
 .spaces b{font-weight:500;opacity:.7;margin-left:4px}
 .orgrow{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .orgrow .seg button{opacity:.55} .orgrow .seg button.on{opacity:1;background:var(--accent);color:#fff}
+/* kit de emergência: no papel sai só a folha */
+#kitFolha{display:none}
+.kit{background:#fff;color:#111;font:14px/1.5 system-ui,"Segoe UI",sans-serif;padding:26px;border-radius:10px}
+.kit h1{font-size:22px;margin:0 0 2px}.kit h2{font-size:15px;margin:18px 0 6px;border-bottom:1px solid #bbb;padding-bottom:3px}
+.kit p{margin:4px 0}.kit ol,.kit ul{margin:4px 0;padding-left:20px}.kit li{margin:3px 0}
+.kit .lin{display:flex;align-items:flex-end;gap:8px;margin:16px 0 0;font-weight:600}.kit .lin i{flex:1;border-bottom:1.5px solid #333;height:22px}
+.kit .topo{display:flex;gap:18px;align-items:flex-start}.kit canvas{width:150px!important;margin:0!important;border-radius:0!important;flex:none}
+.kit .url{font:11px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.kit-aviso{border:2px solid #c0392b;border-radius:8px;padding:8px 12px;margin-top:14px}
+@media (max-width:600px){.kit{padding:16px}.kit .topo{flex-direction:column}}
+@media print{ @page{size:A4;margin:14mm} html,body{background:#fff!important} body.imprimindo>*:not(#kitFolha){display:none!important} body.imprimindo #kitFolha{display:block} body.imprimindo .kit{padding:0;font-size:12.5px} .kit{print-color-adjust:exact;-webkit-print-color-adjust:exact} }
 /* app instalado: respeita a área do relógio e da barra do sistema */
 header{padding-top:env(safe-area-inset-top)}
 @media (display-mode:standalone){ body{overscroll-behavior-y:none} button,.card,.chips{-webkit-user-select:none;user-select:none} }

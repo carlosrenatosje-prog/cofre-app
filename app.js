@@ -238,6 +238,7 @@ function classifyId(v){
 function migrate(it){
   if(it.user!=null){ const v=String(it.user).trim(), k=classifyId(v); if(k && !it[k]) it[k]=k==='cpf'?fmtCpf(v.replace(/\D/g,'')):v; delete it.user; }
   it.fields=it.fields||[];
+  if(!it.cat) it.cat=guessCat(domainOf(it.url))||'outros'; // salvo pela extensão, sem categoria
   return it;
 }
 /** lista [rótulo, como mostrar, o que copiar] dos logins preenchidos */
@@ -1593,6 +1594,32 @@ async function openBackups(){
   lista();
 }
 
+/* ---------- Kit de emergência ---------- */
+function kitFolha(link){
+  const lin=t=>h('div',{class:'lin'},t,h('i')), qr=qrCanvas(link,300); qr.setAttribute('aria-label','QR code do link do Cofre');
+  return h('div',{class:'kit'},
+    h('div',{class:'topo'},h('div',{style:'flex:1;min-width:0'},h('h1',{},'Kit de emergência do Cofre'),h('p',{},'Preencha à mão e guarde em casa, em lugar seguro. Impresso em '+new Date().toLocaleDateString('pt-BR')+'.'),
+      h('p',{style:'font-weight:600;margin-top:10px'},'Link do Cofre (ou aponte a câmera para o QR code):'),h('p',{class:'url'},link)),qr),
+    h('h2',{},'Escreva aqui, com caneta'),
+    lin('Senha mestra:'),lin('Conta Google do Cofre:'),lin('Celular de recuperação dessa conta:'),lin('Códigos reserva do Google:'),h('div',{class:'lin'},h('i')),
+    h('p',{style:'font-size:.9em;margin-top:8px'},'Os códigos reserva abrem sua conta Google se você ficar sem o celular. Pegue em myaccount.google.com → Segurança → Verificação em duas etapas → Códigos reserva.'),
+    h('h2',{},'Para abrir o Cofre em qualquer aparelho'),
+    h('ol',{},h('li',{},'Entre na conta Google anotada acima.'),h('li',{},'Abra o link ou o QR code desta folha.'),h('li',{},'Digite a senha mestra, respeitando maiúsculas, espaços e símbolos.')),
+    h('h2',{},'Se algo der errado'),
+    h('ul',{},h('li',{},'Perdi o celular ou o PC: abra o Cofre em outro aparelho → ⚙ → App no aparelho → Desconectar todos. Em Extensão do Chrome, toque em Gerar novo.'),
+      h('li',{},'Apaguei uma senha: ⚙ → Lixeira (30 dias) ou ⚙ → Backup automático → Ver e restaurar.'),
+      h('li',{},'A planilha "Cofre" sumiu: procure na lixeira do Google Drive (30 dias). As cópias ficam na planilha "Cofre - backups".')),
+    h('div',{class:'kit-aviso'},h('b',{},'Sem a senha mestra, ninguém consegue abrir o Cofre: nem o Google, nem o backup. '),'Não fotografe nem digitalize esta folha preenchida. Se trocar a senha mestra, imprima outra e rasgue esta.'));
+}
+async function openKit(){
+  const box=h('div',{},h('span',{class:'spinner'})), go=h('button',{class:'btn primary',disabled:true},'🖨 Imprimir');
+  const m=modal({title:'🆘 Kit de emergência',wide:true,body:h('div',{},h('p',{class:'small muted'},'Imprima e só depois escreva a senha mestra, à mão. Assim ela não passa pela impressora nem fica em arquivo. O Cofre não preenche isso por você de propósito.'),box),foot:[h('button',{class:'btn ghost',onclick:()=>m.close()},'Fechar'),go]});
+  try{ const link=(await api.getExtensionCode(false)).url.replace(/\/u\/\d+\//,'/'); box.innerHTML=''; box.append(kitFolha(link)); go.disabled=false;
+    go.onclick=()=>{ let f=$('#kitFolha'); if(f) f.remove(); f=h('div',{id:'kitFolha'},kitFolha(link)); document.body.append(f); document.body.classList.add('imprimindo');
+      const fim=()=>{ document.body.classList.remove('imprimindo'); f.remove(); }; window.addEventListener('afterprint',fim,{once:true}); window.print(); };
+  }catch(e){ box.innerHTML=''; box.append(h('p',{class:'err'},'Erro: '+e.message)); }
+}
+
 /* ---------- Configurações ---------- */
 function extCodeBox(){
   const box=h('div');
@@ -1624,13 +1651,14 @@ function openSettings(focus){
     PWA?h('div',{class:'sec',id:'secApp'},h('h3',{},'📲 App instalado'),appPanel()):h('div',{class:'sec',id:'secApp'},h('h3',{},'📲 App no aparelho'),h('p',{class:'small muted'},'Ícone próprio, tela cheia, abre na hora, funciona sem internet e com a digital.'),appCodeBox()),
     h('div',{class:'sec',id:'secPin'},h('h3',{},'⚡ Desbloqueio rápido com PIN'),pinPanel()),
     h('div',{class:'sec',id:'secBkp'},h('h3',{},'🛟 Backup automático'),bkpPanel()),
+    h('div',{class:'sec'},h('h3',{},'🆘 Kit de emergência'),h('p',{class:'small muted'},'Uma folha para imprimir e guardar em casa: link, passos para recuperar o cofre e espaço para escrever a senha mestra à mão.'),PWA?h('p',{class:'small'},'Imprima pelo link do Google.'):h('button',{class:'btn',onclick:()=>{m.close();openKit();}},'Abrir e imprimir')),
     h('div',{class:'sec'},h('h3',{},'🗑 Lixeira'),h('p',{class:'small muted'},`${TRASH.length} item(ns). O que você exclui fica 30 dias antes de sumir.`),h('button',{class:'btn',onclick:()=>{m.close();openTrash();}},'Abrir lixeira')),
     h('div',{class:'sec'},h('h3',{},'📥 Importar em lote'),h('p',{class:'small muted'},'Baixe a planilha modelo, preencha e traga tudo de uma vez. Também aceita texto do Keep e CSV do Chrome.'),h('button',{class:'btn',onclick:()=>{m.close();openImport();}},'Abrir importação e modelo')),
     h('div',{class:'sec'},h('h3',{},'👤 Pessoal e 💼 Profissional'),h('p',{class:'small muted'},'Separe de uma vez as senhas que já estão no cofre.'),h('button',{class:'btn',onclick:()=>{m.close();openOrganize();}},'Separar senhas')),
     h('div',{class:'sec'},h('h3',{},'🎲 Gerador de senhas'),h('p',{class:'small muted'},'Gere uma senha sem salvar nada (ex.: pra Wi-Fi).'),generatorPanel()),
     h('div',{class:'sec'},h('h3',{},'🔑 Trocar senha mestra'),h('p',{class:'small muted'},'Recriptografa tudo com a nova senha.'),PWA?h('p',{class:'small'},'Por segurança, isso só é feito pelo link do Google.'):h('button',{class:'btn',onclick:()=>{m.close();openChangeMaster();}},'Trocar senha mestra')),
     PWA?null:h('div',{class:'sec'},h('h3',{},'🧩 Extensão do Chrome (preencher no PC)'),
-      h('p',{class:'small muted'},'Gere o código de conexão e cole na extensão, uma vez em cada PC. O código só dá acesso ao texto embaralhado: sem a senha mestra ninguém lê nada. Se perder um PC, gere um código novo e os antigos param de funcionar.'),
+      h('p',{class:'small muted'},'Gere o código de conexão e cole na extensão, uma vez em cada PC. Ela preenche os logins e pergunta se quer salvar os novos. O código não abre as senhas: sem a senha mestra ninguém lê nada. Se perder um PC, gere um código novo e os antigos param de funcionar.'),
       extBox),
     h('div',{class:'sec'},h('h3',{},'📤 Exportar'),h('p',{class:'small muted'},'Gera um CSV com tudo em texto aberto (para levar ao Bitwarden, Google Senhas etc.). Cuidado onde vai colar.'),h('button',{class:'btn',onclick:()=>{m.close();openExport();}},'Exportar CSV')),
     h('div',{class:'sec'},h('h3',{},'📊 Planilha'),h('p',{class:'small muted'},'Na planilha só aparece texto embaralhado (v1.xxxx).'),sheetLink),
