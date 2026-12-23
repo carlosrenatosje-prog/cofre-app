@@ -166,7 +166,7 @@ function spaceOf(it){ return it.space==='prof'||it.space==='pessoal'?it.space:(i
 function inSpace(){ return PREFS.space==='all'?ITEMS:ITEMS.filter(i=>spaceOf(i)===PREFS.space); }
 function spaceSeg(get,set){ const s=h('div',{class:'seg'}); const draw=()=>[...s.children].forEach(b=>{ const on=b.dataset.v===get(); b.classList.toggle('on',on); b.setAttribute('aria-pressed',on); });
   SPACES.forEach(([k,l,e])=>s.append(h('button',{type:'button','data-v':k,onclick:()=>{ set(k); draw(); }},e+' '+l))); draw(); s.redraw=draw; return s; }
-function setSpace(k){ PREFS.space=k; savePrefs(); if(!['all','fav','risk'].includes(FILTER)&&!inSpace().some(i=>i.cat===FILTER)) FILTER='all'; render(); }
+function setSpace(k){ PREFS.space=k; savePrefs(); if(!['all','fav','risk','venc'].includes(FILTER)&&!inSpace().some(i=>i.cat===FILTER)) FILTER='all'; render(); }
 function openOrganize(){ // separa tudo de uma vez
   const ch=new Map(), list=h('div'), q=h('input',{type:'search',placeholder:'Filtrar…',oninput:()=>draw()});
   const go=h('button',{class:'btn primary',disabled:true,onclick:async()=>{ go.disabled=true; let n=0; const now=Date.now();
@@ -240,6 +240,43 @@ function migrate(it){
   it.fields=it.fields||[];
   if(!it.cat) it.cat=guessCat(domainOf(it.url))||'outros'; // salvo pela extensão, sem categoria
   return it;
+}
+/* ---------- vencimento de cartões e documentos ---------- */
+const MESES=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+/** último dia em que ainda vale, à meia-noite local; null se não for uma data completa */
+function parseVenc(v){
+  const t=norm(v).trim(), ano=a=>a.length===2?2000+ +a:+a;
+  const dia=(y,m,d)=>{ if(y<1990||y>2100||m<1||m>12) return null; const fim=new Date(y,m,0).getDate(); if(d==null) d=fim; return d<1||d>fim?null:new Date(y,m-1,d); };
+  let x;
+  if(x=t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)) return dia(+x[1],+x[2],+x[3]);
+  if(x=t.match(/^(\d{1,2})\s*[\/.\- ]\s*(\d{1,2})\s*[\/.\- ]\s*(\d{4}|\d{2})$/)) return dia(ano(x[3]),+x[2],+x[1]);
+  if(x=t.match(/^(\d{1,2})\s*[\/.\- ]\s*(\d{4}|\d{2})$/)) return dia(ano(x[2]),+x[1]);      // cartão: vale até o fim do mês
+  if(x=t.match(/^(\d{2})(\d{2})(\d{4})$/)) return dia(+x[3],+x[2],+x[1]);
+  if(x=t.match(/^(\d{2})(\d{4}|\d{2})$/)) return dia(ano(x[2]),+x[1]);
+  if(x=t.match(/^(?:(\d{1,2})\s*(?:de\s+|[\/.\- ]\s*))?([a-z]{3,9})\.?\s*(?:de\s+|[\/.\- ]\s*)?(\d{4}|\d{2})$/)){ const m=MESES.indexOf(x[2].slice(0,3)); return m<0?null:dia(ano(x[3]),m+1,x[1]?+x[1]:null); }
+  return null;
+}
+function ehVenc(label){ const l=norm(label); return /validade|vencimento|\bvence|expira|valido ate/.test(l)&&!/fatura|boleto|parcela|\bdia\b/.test(l); }
+function vencTxt(n){ if(n===0) return 'vence hoje'; if(n===1) return 'vence amanhã'; if(n===-1) return 'venceu ontem'; const a=Math.abs(n), p=a<60?a+' dias':a<730?Math.floor(a/30.4)+' meses':Math.floor(a/365.25)+' anos'; return n<0?'venceu há '+p:'vence em '+p; }
+/** a data mais próxima do item: {date,dias,val,txt,avisa}. Documento avisa 60 dias antes, o resto 30 */
+function venc(it){
+  let r=null; const hoje=new Date(); hoje.setHours(0,0,0,0);
+  for(const x of it.fields||[]){ if(x.secret||!ehVenc(x.label)) continue; const d=parseVenc(x.value); if(d&&(!r||d<r.date)) r={date:d,val:x.value}; }
+  if(!r) return null;
+  r.dias=Math.round((r.date-hoje)/864e5); r.txt=vencTxt(r.dias);
+  r.avisa=r.dias<=(it.cat==='documentos'?60:30)&&it.vencOk!==r.val; // vencOk: data que você mandou não avisar mais
+  return r;
+}
+function vencTag(it){ const v=venc(it); return v&&v.avisa?h('span',{class:'tag '+(v.dias<0?'bad':'warn')},'📅 '+v.txt):null; }
+function vencendo(list){ return list.filter(i=>{ const v=venc(i); return v&&v.avisa; }).sort((a,b)=>venc(a).date-venc(b).date); }
+function vencTick(){ // ao abrir, no máximo um aviso por dia, contando os dois espaços
+  const l=vencendo(ITEMS), dia=new Date().toDateString(); if(!l.length) return;
+  try{ if(localStorage.getItem('cofre_venc')===dia) return; localStorage.setItem('cofre_venc',dia); }catch{}
+  toast('📅 '+(l.length===1?(l[0].name||'Um item')+' '+venc(l[0]).txt:l.length+' itens vencidos ou perto de vencer'),{label:'Ver',run:()=>{ if(l.length===1) return openView(l[0]); PREFS.space='all'; savePrefs(); FILTER='venc'; $('#q').value=''; render(); }});
+}
+async function vencSilenciar(it){
+  const next=Object.assign({},it,{vencOk:venc(it).val,updated:Date.now()});
+  await persist(next); const i=ITEMS.findIndex(x=>x.id===next.id); if(i>=0) ITEMS[i]=next; render();
 }
 /** lista [rótulo, como mostrar, o que copiar] dos logins preenchidos */
 function ids(it){
@@ -365,13 +402,15 @@ function renderHero(show){
   const inf=analyze(), risk=SC.filter(i=>inf[i.id].weak||inf[i.id].reused).length;
   const score=Math.round(100*(1-risk/SC.length));
   const hr=new Date().getHours(), hi=hr<5?'Boa noite':hr<12?'Bom dia':hr<18?'Boa tarde':'Boa noite';
+  const vs=vencendo(SC), nv=vs.length, nvc=vs.filter(i=>venc(i).dias<0).length;
   const n2fa=SC.filter(i=>i.otp).length, nfav=SC.filter(i=>i.fav).length;
   const ring=h('button',{class:'ring',title:'Saúde das senhas',style:`--p:${score};--ringc:${score>=80?'var(--ok)':score>=50?'var(--warn)':'var(--bad)'}`,onclick:()=>openHealth()},h('span',{},score+'%'));
   hero.append(ring,h('div',{class:'grow'},
     h('h2',{},hi+' 👋'),
     h('div',{class:'small muted'},`${SC.length} senha${SC.length>1?'s':''} ${PREFS.space==='prof'?(SC.length>1?'profissionais':'profissional'):PREFS.space==='pessoal'?(SC.length>1?'pessoais':'pessoal'):(SC.length>1?'guardadas':'guardada')} com segurança`),
     h('div',{class:'hstats'},
-      risk?h('button',{class:'hstat',style:'color:var(--bad)',onclick:()=>{FILTER='risk';render();}},`⚠️ ${risk} precisa${risk>1?'m':''} de atenção`):h('span',{class:'hstat',style:'color:var(--ok)'},'✔ Tudo em ordem'),
+      risk?h('button',{class:'hstat',style:'color:var(--bad)',onclick:()=>{FILTER='risk';render();}},`⚠️ ${risk} precisa${risk>1?'m':''} de atenção`):h('span',{class:'hstat',style:'color:var(--ok)'},nv?'✔ Senhas em ordem':'✔ Tudo em ordem'),
+      nv?h('button',{class:'hstat',style:'color:var('+(nvc?'--bad':'--warn')+')',onclick:()=>{FILTER='venc';render();}},'📅 '+[nvc?nvc+' vencido'+(nvc>1?'s':''):'',nv-nvc?(nv-nvc)+' perto de vencer':''].filter(Boolean).join(' · ')):null,
       n2fa?h('span',{class:'hstat'},`⏱ ${n2fa} com 2FA`):null,
       nfav?h('button',{class:'hstat',onclick:()=>{FILTER='fav';render();}},`⭐ ${nfav} favorita${nfav>1?'s':''}`):null)));
   hero.classList.remove('hidden');
@@ -733,6 +772,7 @@ async function afterUnlock(k,raw){
   if(!matchMedia('(pointer:coarse)').matches) $('#q').focus();
   if(stale) refreshFromServer();
   setTimeout(bkpTick,5000);
+  setTimeout(vencTick,900);
 }
 
 /* ---------- análise de senhas só recalcula quando algo muda ---------- */
@@ -856,9 +896,12 @@ function renderChips(){
   c.append(...[chip('all','Todas'),chip('fav','⭐ Favoritas'),...CATS.map(([k,l,e])=>chip(k,e+' '+l))].filter(Boolean));
   const inf=analyze(), bad=SC.filter(i=>inf[i.id].weak||inf[i.id].reused).length;
   if(bad) c.append(h('button',{class:'chip'+(FILTER==='risk'?' on':''),style:FILTER==='risk'?'':'color:var(--bad)',onclick:()=>{FILTER='risk';render();}},'⚠️ Precisam de atenção',h('b',{},bad)));
+  const nv=vencendo(SC).length;
+  if(nv) c.append(h('button',{class:'chip'+(FILTER==='venc'?' on':''),style:FILTER==='venc'?'':'color:var(--warn)',onclick:()=>{FILTER='venc';render();}},'📅 Vencimentos',h('b',{},nv)));
   if(TRASH.length) c.append(h('button',{class:'chip',onclick:openTrash},'🗑 Lixeira',h('b',{},TRASH.length)));
 }
 function render(){
+  if(FILTER==='venc'&&!vencendo(inSpace()).length) FILTER='all'; // resolveu o último
   renderChips();
   const q=norm($('#q').value).trim();
   renderHero(FILTER==='all'&&!q);
@@ -868,13 +911,15 @@ function render(){
   let list=SC.filter(i=>{
     if(FILTER==='fav' && !i.fav) return false;
     if(FILTER==='risk' && !(inf[i.id].weak||inf[i.id].reused)) return false;
-    if(!['all','fav','risk'].includes(FILTER) && i.cat!==FILTER) return false;
+    if(FILTER==='venc'){ const v=venc(i); if(!v||!v.avisa) return false; }
+    if(!['all','fav','risk','venc'].includes(FILTER) && i.cat!==FILTER) return false;
     return !q||hit(i);
   });
   const fora=q&&PREFS.space!=='all'?ITEMS.filter(i=>spaceOf(i)!==PREFS.space&&hit(i)).length:0; // achou no outro espaço
   const sort=$('#sort').value=PREFS.sort;
   list.sort((a,b)=>{
     if(q){ const r=x=>{ const n=norm(x.name); return n.startsWith(q)?0:(n.includes(q)||norm(x.url).includes(q))?1:2; }; const d=r(a)-r(b); if(d) return d; } // nome do site vem antes
+    if(FILTER==='venc') return venc(a).date-venc(b).date;
     if(sort==='recent') return (b.updated||0)-(a.updated||0);
     if(sort==='old') return (a.passChanged||a.created||0)-(b.passChanged||b.created||0);
     if(sort==='used') return frec(b.id)-frec(a.id) || (b.fav?1:0)-(a.fav?1:0) || norm(a.name).localeCompare(norm(b.name));
@@ -896,7 +941,7 @@ function render(){
   empty.classList.add('hidden');
   for(const it of list){
     const x=inf[it.id];
-    const tags=[]; if(PREFS.space==='all'&&spaceOf(it)==='prof') tags.push(h('span',{class:'tag'},'💼 profissional')); if(x.weak) tags.push(h('span',{class:'tag bad'},'fraca')); if(x.reused) tags.push(h('span',{class:'tag warn'},'repetida')); if(x.old) tags.push(h('span',{class:'tag warn'},'antiga'));
+    const tags=[]; if(PREFS.space==='all'&&spaceOf(it)==='prof') tags.push(h('span',{class:'tag'},'💼 profissional')); const vt=vencTag(it); if(vt) tags.push(vt); if(x.weak) tags.push(h('span',{class:'tag bad'},'fraca')); if(x.reused) tags.push(h('span',{class:'tag warn'},'repetida')); if(x.old) tags.push(h('span',{class:'tag warn'},'antiga'));
     const url=fullUrl(it.url);
     L.append(h('div',{class:'card',style:'--cat:'+(CAT_COLOR[it.cat]||'var(--accent)'),onclick:()=>openView(it)},
       avatar(it),
@@ -1038,7 +1083,7 @@ function openView(it){
   }
   const url=fullUrl(it.url), d=domainOf(it.url);
   const x=analyze()[it.id]||{};
-  const tags=[]; if(x.weak) tags.push(h('span',{class:'tag bad'},'senha fraca')); if(x.reused) tags.push(h('span',{class:'tag warn'},'repetida')); if(x.old) tags.push(h('span',{class:'tag warn'},'antiga'));
+  const v=venc(it), tags=[]; if(v&&v.avisa) tags.push(vencTag(it)); if(x.weak) tags.push(h('span',{class:'tag bad'},'senha fraca')); if(x.reused) tags.push(h('span',{class:'tag warn'},'repetida')); if(x.old) tags.push(h('span',{class:'tag warn'},'antiga'));
   const body=h('div',{},
     h('div',{class:'vhead'},avatar(it,true),h('div',{class:'grow',style:'min-width:0'},
       h('div',{style:'font-weight:700;font-size:18px'},it.name||d||'(sem nome)'),
@@ -1052,6 +1097,7 @@ function openView(it){
     line(it.cat==='banco'?'Senha de acesso':'Senha',it.pass,{secret:true,msg:'Senha copiada'}),
     otpLine,
     ...(it.fields||[]).map(f=>line(f.label||'Campo',f.value,{secret:!!f.secret})),
+    v&&v.avisa?h('div',{class:'small muted',style:'margin-top:8px'},'Quando renovar, toque em Editar e troque a data. ',h('button',{class:'btn ghost small',onclick:async e=>{ e.target.disabled=true; try{ await vencSilenciar(it); m.close(); toast('Não aviso mais sobre esta data'); }catch(err){ e.target.disabled=false; toast('Erro ao salvar: '+err.message); } }},'Não avisar mais')):null,
     line('E-mail de recuperação',it.recEmail),
     it.notes?h('div',{class:'vnotes'},it.notes):null);
   const m=modal({title:(CAT_NAME[it.cat]||'Senha')+' · '+(spaceOf(it)==='prof'?'Profissional':'Pessoal'),body,onclose:()=>clearInterval(otpTimer),foot:[
@@ -1116,14 +1162,17 @@ function openEdit(orig){
     const sec=h('input',{type:'checkbox'}); sec.checked=!!x.secret;
     sec.onchange=()=>{ val.type=sec.checked?'password':'text'; val.classList.toggle('mono',sec.checked); };
     lab.addEventListener('change',()=>{ if(SECRET_LABEL.test(lab.value)&&!val.value){ sec.checked=true; sec.onchange(); } });
-    const r={lab,val,sec};
+    const r={lab,val,sec}, dica=h('div',{class:'small muted',style:'margin-top:4px'});
+    const verData=()=>{ const on=ehVenc(lab.value)&&!sec.checked; if(on) val.placeholder=f.cat.value==='documentos'?'DD/MM/AAAA':'MM/AA'; else val.removeAttribute('placeholder'); const d=on&&val.value.trim()?parseVenc(val.value):undefined;
+      dica.textContent=d===undefined?'':d?'📅 Vale até '+d.toLocaleDateString('pt-BR')+'. O Cofre avisa antes de vencer.':'Não reconheci a data. Use MM/AA ou DD/MM/AAAA.'; dica.style.color=d===null?'var(--warn)':''; };
+    [lab,val].forEach(e=>e.addEventListener('input',verData)); sec.addEventListener('change',verData);
     const box=h('div',{class:'cf'},
       h('div',{class:'row'},lab,h('label',{class:'chk',title:'Esconder como senha'},sec,'secreto'),
         h('button',{type:'button',class:'ib',title:'Remover campo',html:ICONS.x,onclick:()=>{ box.remove(); fieldRows.splice(fieldRows.indexOf(r),1); }})),
       h('div',{class:'inp',style:'margin-top:6px'},val,h('div',{class:'tools'},
         h('button',{type:'button',class:'ib',title:'Mostrar/ocultar','data-eye':val.id,html:ICONS.eye}),
-        h('button',{type:'button',class:'ib',title:'Copiar',html:ICONS.copy,onclick:()=>{ if(val.value) copy(val.value,(lab.value||'Campo')+' copiado',sec.checked); }}))));
-    fieldRows.push(r); fieldsBox.append(box);
+        h('button',{type:'button',class:'ib',title:'Copiar',html:ICONS.copy,onclick:()=>{ if(val.value) copy(val.value,(lab.value||'Campo')+' copiado',sec.checked); }}))),dica);
+    verData(); fieldRows.push(r); fieldsBox.append(box);
     if(focus) (x.label?val:lab).focus();
   };
   (it.fields||[]).forEach(x=>addField(x));
