@@ -52,6 +52,7 @@ const soGoogle=async()=>{ throw new Error('Isso só dá para fazer pelo link do 
 const api = PWA ? {
   getMeta:async()=>META, listItems:async()=>(await PWA.call('sync')).items, getLook:async()=>({}), getSheetUrl:async()=>null,
   setLook:look=>PWA.call('look',{look}), saveMany:items=>PWA.call('saveMany',{items,check:META.check}),
+  backupAuto:()=>PWA.call('backup'), backupAgora:soGoogle, listarBackups:soGoogle, lerBackup:soGoogle,
   initVault:soGoogle, replaceAll:soGoogle, getExtensionCode:soGoogle, saveItem:soGoogle, deleteItem:soGoogle,
 } : HAS_GAS
   ? new Proxy({}, {get:(_,fn)=>(...a)=>new Promise((res,rej)=>google.script.run
@@ -71,6 +72,10 @@ const api = PWA ? {
         getSheetUrl:()=>delay(null),
         getLook:()=>delay(L('look')||{}),
         setLook:l=>{ S('look',l); return delay(l); },
+        backupAuto:()=>delay({quando:L('bkpq'),itens:0,feito:false}),
+        backupAgora:()=>{ const b=L('bkp')||[]; b.unshift({nome:new Date().toISOString().slice(0,10)+' 12h00m'+String(b.length).padStart(2,'0'),meta:L('meta'),items:items()}); S('bkp',b.slice(0,8)); S('bkpq',new Date().toISOString()); return delay({quando:L('bkpq'),itens:items().length,feito:true}); },
+        listarBackups:()=>delay({url:null,lista:(L('bkp')||[]).map(b=>({nome:b.nome,itens:b.items.length}))}),
+        lerBackup:n=>delay((L('bkp')||[]).find(b=>b.nome===n)),
         getAppCode:()=>delay({app:null}),
         getExtensionCode:renew=>{ let t=L('ext'); if(!t||renew){ t=uid()+uid(); S('ext',t); } return delay({url:location.origin+'/mock-exec.json',token:t}); },
       };
@@ -726,6 +731,7 @@ async function afterUnlock(k,raw){
   LAST_ACT=Date.now(); render();
   if(!matchMedia('(pointer:coarse)').matches) $('#q').focus();
   if(stale) refreshFromServer();
+  setTimeout(bkpTick,5000);
 }
 
 /* ---------- análise de senhas só recalcula quando algo muda ---------- */
@@ -1531,6 +1537,62 @@ function openHealth(){
       pwnBtn,pwnBox))});
 }
 
+/* ---------- Backup automático ---------- */
+const BKP_KEY='cofre_bkp';
+function bkpInfo(){ try{ return JSON.parse(localStorage.getItem(BKP_KEY)||'{}'); }catch{ return {}; } }
+function bkpSet(o){ try{ localStorage.setItem(BKP_KEY,JSON.stringify(Object.assign(bkpInfo(),o))); }catch{} }
+async function bkpTick(){ // em 2º plano, no máximo 1 consulta por dia; quem decide se já faz 7 dias é o servidor
+  const b=bkpInfo(); if(!KEY||navigator.onLine===false||(!b.erro&&Date.now()-(b.visto||0)<20*36e5)) return;
+  try{ const r=await api.backupAuto(); bkpSet({visto:Date.now(),quando:r.quando||null,itens:r.itens,erro:''}); }
+  catch(e){ if(e.offline||e.code==='TOKEN') return; bkpSet({erro:e.message||String(e)}); if(!b.erro) toast('⚠️ O backup automático falhou',{label:'Ver',run:()=>openSettings('bkp')}); }
+}
+function bkpPanel(){
+  const box=h('div'), draw=()=>{ box.innerHTML=''; const b=bkpInfo(), d=b.quando?daysAgo(Date.parse(b.quando)):null;
+    box.append(h('p',{class:'small',style:d!=null&&d<=10&&!b.erro?'color:var(--ok)':''},b.quando?`${b.erro?'⚠️':'✔'} Última cópia: ${new Date(b.quando).toLocaleDateString('pt-BR')} (${fmtAge(Date.parse(b.quando))})${b.itens?`, ${b.itens} itens`:''}`:'Ainda não há cópia. A primeira é feita sozinha quando você usar o cofre com internet.'));
+    if(b.erro) box.append(h('p',{class:'small',style:'color:var(--bad)'},'Último erro: '+b.erro));
+    box.append(h('p',{class:'small muted'},'Uma vez por semana de uso, o cofre inteiro é copiado, ainda criptografado, para a planilha "Cofre - backups" no seu Drive. Ficam as 8 últimas cópias.'));
+    if(PWA){ box.append(h('p',{class:'small muted'},'Para ver ou restaurar uma cópia, use o link do Google.')); return; }
+    const go=h('button',{class:'btn',onclick:async()=>{ go.disabled=true; go.innerHTML='<span class="spinner"></span> Copiando…'; try{ if(PENDING.size) await flush(); if(PENDING.size) throw new Error('ainda há alterações sem salvar'); const r=await api.backupAgora(); bkpSet({visto:Date.now(),quando:r.quando||null,itens:r.itens,erro:''}); toast(r.vazio?'O cofre está vazio: nada para copiar':r.igual?'Nada mudou desde a última cópia ✔':'Backup feito e conferido ✔'); }catch(e){ toast('Não consegui: '+e.message); } draw(); }},'Fazer backup agora');
+    box.append(h('div',{class:'row wrap'},go,h('button',{class:'btn',onclick:()=>openBackups()},'Ver e restaurar'))); };
+  draw(); return box;
+}
+function bkpNome(n){ const m=n.match(/^(\d+)-(\d+)-(\d+) (\d+)h(\d+)/); return m?`${m[3]}/${m[2]}/${m[1]} às ${m[4]}:${m[5]}`:n; }
+async function openBackups(){
+  const box=h('div',{},h('span',{class:'spinner'})), foot=h('div',{class:'row',style:'margin-left:auto'});
+  const m=modal({title:'🛟 Backups',wide:true,body:box,foot:[foot]});
+  const lista=async()=>{ foot.innerHTML=''; box.innerHTML='<span class="spinner"></span>';
+    try{ const r=await api.listarBackups(); box.innerHTML='';
+      box.append(h('p',{class:'small muted'},r.lista.length?'Abra uma cópia para ver o que ela tem de diferente do cofre de hoje. Nada muda sem você confirmar.':'Ainda não há cópias.'));
+      r.lista.forEach(b=>box.append(h('div',{class:'orgrow'},h('div',{class:'grow'},h('div',{style:'font-weight:600'},bkpNome(b.nome)),h('div',{class:'small muted'},b.itens+' itens')),h('button',{class:'btn',onclick:()=>abrir(b)},'Abrir'))));
+      if(r.url) box.append(h('p',{class:'small'},h('a',{href:r.url,target:'_blank',rel:'noopener'},'Abrir a planilha de backups no Drive ↗'))); }
+    catch(e){ box.innerHTML=''; box.append(h('p',{class:'err'},'Erro: '+e.message)); } };
+  const abrir=async b=>{ box.innerHTML='<span class="spinner"></span>';
+    try{ const c=await api.lerBackup(b.nome); if(c.meta.check===META.check) return ver(b,c,KEY);
+      // cópia de antes de uma troca de senha mestra: abre com a senha daquela época
+      const pw=h('input',{type:'password',autocomplete:'off','aria-label':'Senha mestra antiga'}), er=h('div',{class:'err'});
+      const go=h('button',{class:'btn primary',onclick:async()=>{ go.disabled=true; er.textContent=''; try{ const k=await keyFromRaw(await deriveRaw(pw.value,unb64(c.meta.salt.slice(2)),Number(c.meta.iter))); try{ if((await unseal(k,c.meta.check)).ok!=='cofre') throw 0; }catch{ throw new Error('Essa não era a senha mestra dessa cópia.'); } await ver(b,c,k); }catch(e){ er.textContent=e.message; go.disabled=false; } }},'Abrir');
+      box.innerHTML=''; box.append(h('p',{},'Essa cópia é de antes de você trocar a senha mestra. Digite a senha mestra antiga:'),pw,er,go); pw.focus();
+    }catch(e){ box.innerHTML=''; box.append(h('p',{class:'err'},'Erro: '+e.message)); } };
+  const chave=x=>JSON.stringify([...['name','url','email','login','cpf','recEmail','pass','otp','notes','cat'].map(k=>x[k]||''),spaceOf(x),(x.fields||[]).map(f=>[f.label,f.value])]);
+  const ver=async(b,c,k)=>{
+    let ruins=0; const its=(await Promise.all(c.items.map(async r=>{ try{ return migrate(Object.assign(await unseal(k,r.d),{id:r.id})); }catch{ ruins++; return null; } }))).filter(x=>x&&!x.deleted);
+    const rows=[]; its.forEach(x=>{ const a=ITEMS.find(i=>i.id===x.id); if(!a) rows.push({x,st:TRASH.some(t=>t.id===x.id)?'está na lixeira hoje':'não existe mais no cofre',ok:true}); else if(chave(a)!==chave(x)) rows.push({x,a,st:a.pass!==x.pass?'a senha é diferente da de hoje':'tem dados diferentes dos de hoje',ok:false}); });
+    box.innerHTML=''; box.append(h('p',{},`Cópia de ${bkpNome(b.nome)}: ${its.length} senhas, ${its.length-rows.length} iguais às de hoje.`+(ruins?` ${ruins} não puderam ser lidas.`:'')));
+    const go=h('button',{class:'btn primary',onclick:async()=>{ go.disabled=true; const now=Date.now(); let n=0;
+      for(const r of rows.filter(r=>r.ok)){ const a=ITEMS.find(i=>i.id===r.x.id), next=Object.assign({},r.x,{updated:now});
+        if(a&&a.pass&&a.pass!==next.pass){ next.history=[{p:a.pass,d:a.passChanged||now},...(a.history||[])].slice(0,10); next.passChanged=now; } // a senha de hoje fica no histórico
+        await persist(next); TRASH=TRASH.filter(t=>t.id!==next.id); const i=ITEMS.findIndex(z=>z.id===next.id); if(i>=0) ITEMS[i]=next; else ITEMS.push(next); n++; }
+      m.close(); render(); toast(`${n} senha(s) restaurada(s) ✔`); }});
+    const cont=()=>{ const n=rows.filter(r=>r.ok).length; go.disabled=!n; go.textContent=n?`Restaurar ${n}`:'Restaurar'; };
+    if(!rows.length) box.append(h('p',{style:'color:var(--ok)'},'✔ Nada para restaurar.'));
+    else { box.append(h('p',{class:'small muted'},'Marque o que quer trazer de volta. As que você apagou já vêm marcadas.'));
+      rows.forEach(r=>{ const cb=h('input',{type:'checkbox','aria-label':'Restaurar '+r.x.name,onchange:e=>{ r.ok=e.target.checked; cont(); }}); cb.checked=r.ok;
+        box.append(h('label',{class:'orgrow',style:'cursor:pointer'},cb,avatar(r.x),h('div',{class:'grow',style:'min-width:0'},h('div',{style:'font-weight:600'},r.x.name),h('div',{class:'small muted'},[(ids(r.x)[0]||[])[1],r.st].filter(Boolean).join(' · '))))); }); cont(); }
+    foot.innerHTML=''; foot.append(h('button',{class:'btn ghost',onclick:lista},'Voltar')); if(rows.length) foot.append(go);
+  };
+  lista();
+}
+
 /* ---------- Configurações ---------- */
 function extCodeBox(){
   const box=h('div');
@@ -1561,6 +1623,7 @@ function openSettings(focus){
     h('label',{class:'f'},'Bloquear automaticamente após inatividade'),lockSel,
     PWA?h('div',{class:'sec',id:'secApp'},h('h3',{},'📲 App instalado'),appPanel()):h('div',{class:'sec',id:'secApp'},h('h3',{},'📲 App no aparelho'),h('p',{class:'small muted'},'Ícone próprio, tela cheia, abre na hora, funciona sem internet e com a digital.'),appCodeBox()),
     h('div',{class:'sec',id:'secPin'},h('h3',{},'⚡ Desbloqueio rápido com PIN'),pinPanel()),
+    h('div',{class:'sec',id:'secBkp'},h('h3',{},'🛟 Backup automático'),bkpPanel()),
     h('div',{class:'sec'},h('h3',{},'🗑 Lixeira'),h('p',{class:'small muted'},`${TRASH.length} item(ns). O que você exclui fica 30 dias antes de sumir.`),h('button',{class:'btn',onclick:()=>{m.close();openTrash();}},'Abrir lixeira')),
     h('div',{class:'sec'},h('h3',{},'📥 Importar em lote'),h('p',{class:'small muted'},'Baixe a planilha modelo, preencha e traga tudo de uma vez. Também aceita texto do Keep e CSV do Chrome.'),h('button',{class:'btn',onclick:()=>{m.close();openImport();}},'Abrir importação e modelo')),
     h('div',{class:'sec'},h('h3',{},'👤 Pessoal e 💼 Profissional'),h('p',{class:'small muted'},'Separe de uma vez as senhas que já estão no cofre.'),h('button',{class:'btn',onclick:()=>{m.close();openOrganize();}},'Separar senhas')),
@@ -1570,9 +1633,10 @@ function openSettings(focus){
       h('p',{class:'small muted'},'Gere o código de conexão e cole na extensão, uma vez em cada PC. O código só dá acesso ao texto embaralhado: sem a senha mestra ninguém lê nada. Se perder um PC, gere um código novo e os antigos param de funcionar.'),
       extBox),
     h('div',{class:'sec'},h('h3',{},'📤 Exportar'),h('p',{class:'small muted'},'Gera um CSV com tudo em texto aberto (para levar ao Bitwarden, Google Senhas etc.). Cuidado onde vai colar.'),h('button',{class:'btn',onclick:()=>{m.close();openExport();}},'Exportar CSV')),
-    h('div',{class:'sec'},h('h3',{},'📊 Planilha'),h('p',{class:'small muted'},'Na planilha só aparece texto embaralhado (v1.xxxx). Faça uma cópia de vez em quando como backup: Arquivo → Fazer uma cópia.'),sheetLink),
+    h('div',{class:'sec'},h('h3',{},'📊 Planilha'),h('p',{class:'small muted'},'Na planilha só aparece texto embaralhado (v1.xxxx).'),sheetLink),
     h('p',{class:'small muted',style:'margin-top:18px'},'Atalhos: comece a digitar para buscar · Enter abre o 1º resultado · + nova senha · Esc fecha · Ctrl+Enter salva'))});
   paintIcons(m.dlg);
+  if(focus==='bkp') setTimeout(()=>m.dlg.querySelector('#secBkp').scrollIntoView({block:'center'}),60);
   if(focus==='app') setTimeout(()=>m.dlg.querySelector('#secApp').scrollIntoView({block:'center'}),60);
   if(focus==='pin') setTimeout(()=>{ const el=m.dlg.querySelector('#secPin'); el.scrollIntoView({block:'center'}); const i=el.querySelector('input'); if(i) i.focus(); },60);
 }
