@@ -155,6 +155,27 @@ function paintMeter(el,labelEl,p){
    SITES CONHECIDOS (nome → domínio + categoria) e categorias
    ===================================================================== */
 const CATS=[['banco','Bancos','🏦'],['email','E-mail','✉️'],['social','Redes sociais','💬'],['streaming','Streaming','🎬'],['compras','Compras','🛒'],['jogos','Jogos','🎮'],['trabalho','Trabalho','💼'],['governo','Governo','🏛️'],['cartoes','Cartões','💳'],['documentos','Documentos','🪪'],['outros','Outros','📁']];
+/* pessoal x profissional: itens antigos (sem espaço) seguem a categoria */
+const SPACES=[['pessoal','Pessoal','👤'],['prof','Profissional','💼']];
+function spaceOf(it){ return it.space==='prof'||it.space==='pessoal'?it.space:(it.cat==='trabalho'?'prof':'pessoal'); }
+function inSpace(){ return PREFS.space==='all'?ITEMS:ITEMS.filter(i=>spaceOf(i)===PREFS.space); }
+function spaceSeg(get,set){ const s=h('div',{class:'seg'}); const draw=()=>[...s.children].forEach(b=>{ const on=b.dataset.v===get(); b.classList.toggle('on',on); b.setAttribute('aria-pressed',on); });
+  SPACES.forEach(([k,l,e])=>s.append(h('button',{type:'button','data-v':k,onclick:()=>{ set(k); draw(); }},e+' '+l))); draw(); s.redraw=draw; return s; }
+function setSpace(k){ PREFS.space=k; savePrefs(); if(!['all','fav','risk'].includes(FILTER)&&!inSpace().some(i=>i.cat===FILTER)) FILTER='all'; render(); }
+function openOrganize(){ // separa tudo de uma vez
+  const ch=new Map(), list=h('div'), q=h('input',{type:'search',placeholder:'Filtrar…',oninput:()=>draw()});
+  const go=h('button',{class:'btn primary',disabled:true,onclick:async()=>{ go.disabled=true; let n=0; const now=Date.now();
+    for(const [id,sp] of ch){ const i=ITEMS.findIndex(x=>x.id===id); if(i<0) continue; const next=Object.assign({},ITEMS[i],{space:sp,updated:now}); ITEMS[i]=next; await persist(next); n++; }
+    m.close(); render(); toast(`${n} item(ns) separado(s) ✔`); }},'Salvar');
+  const shown=()=>{ const t=norm(q.value).trim(); return ITEMS.filter(i=>!t||norm([i.name,i.url,CAT_NAME[i.cat],...ids(i).map(x=>x[1])].join(' ')).includes(t)).sort((a,b)=>norm(a.name).localeCompare(norm(b.name))); };
+  const put=(it,v)=>{ if(v===spaceOf(it)) ch.delete(it.id); else ch.set(it.id,v); go.disabled=!ch.size; go.textContent=ch.size?`Salvar ${ch.size}`:'Salvar'; };
+  const draw=()=>{ list.innerHTML=''; shown().forEach(it=>list.append(h('div',{class:'orgrow'},avatar(it),h('div',{class:'grow',style:'min-width:0'},h('div',{style:'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'},it.name),h('div',{class:'small muted',style:'overflow:hidden;text-overflow:ellipsis;white-space:nowrap'},(ids(it)[0]||[])[1]||CAT_NAME[it.cat]||'')),
+    (()=>{ const g=()=>ch.get(it.id)||spaceOf(it), s=spaceSeg(g,v=>put(it,v)); [...s.children].forEach((b,i)=>{ b.title=SPACES[i][1]; b.setAttribute('aria-label',SPACES[i][1]+': '+it.name); if(innerWidth<600) b.textContent=SPACES[i][2]; }); return s; })()))); };
+  const all=v=>{ shown().forEach(it=>put(it,v)); draw(); };
+  draw();
+  const m=modal({title:'Separar pessoal e profissional',wide:true,body:h('div',{},h('p',{class:'small muted'},'👤 Pessoal · 💼 Profissional. Só muda quando você tocar em Salvar.'),q,h('div',{class:'row wrap',style:'margin:8px 0'},h('span',{class:'small muted'},'Marcar os que estão na lista:'),h('button',{class:'chip',onclick:()=>all('pessoal')},'👤 todos'),h('button',{class:'chip',onclick:()=>all('prof')},'💼 todos')),list),
+    foot:[h('button',{class:'btn ghost',onclick:()=>m.close()},'Cancelar'),go]});
+}
 const CAT_NAME=Object.fromEntries(CATS.map(c=>[c[0],c[2]+' '+c[1]]));
 const KNOWN={
   nubank:['nubank.com.br','banco'],itau:['itau.com.br','banco'],bradesco:['bradesco.com.br','banco'],santander:['santander.com.br','banco'],caixa:['caixa.gov.br','banco'],bancodobrasil:['bb.com.br','banco'],bb:['bb.com.br','banco'],inter:['bancointer.com.br','banco'],c6:['c6bank.com.br','banco'],picpay:['picpay.com','banco'],mercadopago:['mercadopago.com.br','banco'],paypal:['paypal.com','banco'],sicoob:['sicoob.com.br','banco'],sicredi:['sicredi.com.br','banco'],xp:['xpi.com.br','banco'],rico:['rico.com.vc','banco'],binance:['binance.com','banco'],
@@ -270,7 +291,7 @@ async function readQR(file){
    ESTADO
    ===================================================================== */
 let KEY=null, META=null, ITEMS=[], FILTER='all', LAST_ACT=Date.now();
-const PREFS=Object.assign({lockMin:10, sort:'az', gen:{mode:'pw',len:16,upper:true,lower:true,digits:true,symbols:true,noAmbig:true,words:5,sep:'-',cap:true,num:true}}, JSON.parse(localStorage.getItem('cofre_prefs')||'{}'));
+const PREFS=Object.assign({lockMin:10, sort:'az', space:'all', gen:{mode:'pw',len:16,upper:true,lower:true,digits:true,symbols:true,noAmbig:true,words:5,sep:'-',cap:true,num:true}}, JSON.parse(localStorage.getItem('cofre_prefs')||'{}'));
 function savePrefs(){ localStorage.setItem('cofre_prefs',JSON.stringify(PREFS)); }
 
 /* =====================================================================
@@ -333,21 +354,22 @@ function lookPanel(){
 function renderHero(show){
   const hero=$('#hero'), favs=$('#favs');
   hero.innerHTML=''; favs.innerHTML='';
-  if(!show||!ITEMS.length){ hero.classList.add('hidden'); favs.classList.add('hidden'); return; }
-  const inf=analyze(), risk=Object.values(inf).filter(x=>x.weak||x.reused).length;
-  const score=Math.round(100*(1-risk/ITEMS.length));
+  const SC=inSpace();
+  if(!show||!SC.length){ hero.classList.add('hidden'); favs.classList.add('hidden'); return; }
+  const inf=analyze(), risk=SC.filter(i=>inf[i.id].weak||inf[i.id].reused).length;
+  const score=Math.round(100*(1-risk/SC.length));
   const hr=new Date().getHours(), hi=hr<5?'Boa noite':hr<12?'Bom dia':hr<18?'Boa tarde':'Boa noite';
-  const n2fa=ITEMS.filter(i=>i.otp).length, nfav=ITEMS.filter(i=>i.fav).length;
+  const n2fa=SC.filter(i=>i.otp).length, nfav=SC.filter(i=>i.fav).length;
   const ring=h('button',{class:'ring',title:'Saúde das senhas',style:`--p:${score};--ringc:${score>=80?'var(--ok)':score>=50?'var(--warn)':'var(--bad)'}`,onclick:()=>openHealth()},h('span',{},score+'%'));
   hero.append(ring,h('div',{class:'grow'},
     h('h2',{},hi+' 👋'),
-    h('div',{class:'small muted'},`${ITEMS.length} senha${ITEMS.length>1?'s':''} guardada${ITEMS.length>1?'s':''} com segurança`),
+    h('div',{class:'small muted'},`${SC.length} senha${SC.length>1?'s':''} ${PREFS.space==='prof'?(SC.length>1?'profissionais':'profissional'):PREFS.space==='pessoal'?(SC.length>1?'pessoais':'pessoal'):(SC.length>1?'guardadas':'guardada')} com segurança`),
     h('div',{class:'hstats'},
       risk?h('button',{class:'hstat',style:'color:var(--bad)',onclick:()=>{FILTER='risk';render();}},`⚠️ ${risk} precisa${risk>1?'m':''} de atenção`):h('span',{class:'hstat',style:'color:var(--ok)'},'✔ Tudo em ordem'),
       n2fa?h('span',{class:'hstat'},`⏱ ${n2fa} com 2FA`):null,
       nfav?h('button',{class:'hstat',onclick:()=>{FILTER='fav';render();}},`⭐ ${nfav} favorita${nfav>1?'s':''}`):null)));
   hero.classList.remove('hidden');
-  const favList=ITEMS.filter(i=>i.fav).sort((a,b)=>norm(a.name).localeCompare(norm(b.name)));
+  const favList=SC.filter(i=>i.fav).sort((a,b)=>norm(a.name).localeCompare(norm(b.name)));
   if(LOOK.favTop && favList.length){
     favList.forEach(it=>favs.append(h('button',{class:'fav',title:it.name,onclick:()=>openView(it)},avatar(it),h('span',{},it.name))));
     favs.classList.remove('hidden');
@@ -776,11 +798,13 @@ function analyzeRaw(){
   return info;
 }
 function renderChips(){
-  const c=$('#chips'); c.innerHTML='';
-  const count=k=>ITEMS.filter(i=>k==='all'||(k==='fav'?i.fav:i.cat===k)).length;
+  const sp=$('#spaces'); sp.innerHTML='';
+  [['all','Tudo',''],...SPACES].forEach(([k,l,e])=>{ const on=PREFS.space===k, n=k==='all'?ITEMS.length:ITEMS.filter(i=>spaceOf(i)===k).length; sp.append(h('button',{type:'button',class:on?'on':'','aria-pressed':String(on),onclick:()=>setSpace(k)},(e?e+' ':'')+l,h('b',{},n))); });
+  const SC=inSpace(), c=$('#chips'); c.innerHTML='';
+  const count=k=>SC.filter(i=>k==='all'||(k==='fav'?i.fav:i.cat===k)).length;
   const chip=(k,label)=>{ const n=count(k); if(k!=='all'&&k!=='fav'&&!n) return null; return h('button',{class:'chip'+(FILTER===k?' on':''),onclick:()=>{FILTER=k;render();}},label,h('b',{},n)); };
   c.append(...[chip('all','Todas'),chip('fav','⭐ Favoritas'),...CATS.map(([k,l,e])=>chip(k,e+' '+l))].filter(Boolean));
-  const inf=analyze(), bad=Object.values(inf).filter(x=>x.weak||x.reused).length;
+  const inf=analyze(), bad=SC.filter(i=>inf[i.id].weak||inf[i.id].reused).length;
   if(bad) c.append(h('button',{class:'chip'+(FILTER==='risk'?' on':''),style:FILTER==='risk'?'':'color:var(--bad)',onclick:()=>{FILTER='risk';render();}},'⚠️ Precisam de atenção',h('b',{},bad)));
   if(TRASH.length) c.append(h('button',{class:'chip',onclick:openTrash},'🗑 Lixeira',h('b',{},TRASH.length)));
 }
@@ -789,13 +813,15 @@ function render(){
   const q=norm($('#q').value).trim();
   renderHero(FILTER==='all'&&!q);
   const inf=analyze();
-  let list=ITEMS.filter(i=>{
+  const hit=i=>norm([i.name,i.url,i.email,i.login,i.cpf,i.recEmail,i.notes,CAT_NAME[i.cat],...(i.fields||[]).map(x=>x.label+' '+(x.secret?'':x.value))].join(' ')).includes(q);
+  const SC=inSpace();
+  let list=SC.filter(i=>{
     if(FILTER==='fav' && !i.fav) return false;
     if(FILTER==='risk' && !(inf[i.id].weak||inf[i.id].reused)) return false;
     if(!['all','fav','risk'].includes(FILTER) && i.cat!==FILTER) return false;
-    if(!q) return true;
-    return norm([i.name,i.url,i.email,i.login,i.cpf,i.recEmail,i.notes,CAT_NAME[i.cat],...(i.fields||[]).map(x=>x.label+' '+(x.secret?'':x.value))].join(' ')).includes(q);
+    return !q||hit(i);
   });
+  const fora=q&&PREFS.space!=='all'?ITEMS.filter(i=>spaceOf(i)!==PREFS.space&&hit(i)).length:0; // achou no outro espaço
   const sort=$('#sort').value=PREFS.sort;
   list.sort((a,b)=>{
     if(q){ const r=x=>{ const n=norm(x.name); return n.startsWith(q)?0:(n.includes(q)||norm(x.url).includes(q))?1:2; }; const d=r(a)-r(b); if(d) return d; } // nome do site vem antes
@@ -806,19 +832,21 @@ function render(){
   });
   LAST_LIST=list;
   const L=$('#list'); L.innerHTML='';
-  $('#count').textContent = ITEMS.length ? `${list.length} de ${ITEMS.length} senha${ITEMS.length>1?'s':''}` : '';
+  $('#count').textContent = SC.length ? `${list.length} de ${SC.length} senha${SC.length>1?'s':''}` : '';
+  if(fora) $('#count').append(' · ',h('button',{class:'chip',onclick:()=>{ FILTER='all'; setSpace('all'); }},`+${fora} em ${PREFS.space==='prof'?'Pessoal':'Profissional'}`));
   const empty=$('#empty');
   if(!list.length){
     empty.classList.remove('hidden');
     empty.innerHTML='';
-    if(!ITEMS.length) empty.append(h('div',{class:'big'},'🔐'),h('p',{},'Seu cofre está vazio.'),h('div',{class:'row',style:'justify-content:center'},h('button',{class:'btn primary',onclick:()=>openEdit()},'Adicionar senha'),h('button',{class:'btn',onclick:()=>openImport()},'Importar do Keep')));
+    if(!ITEMS.length) empty.append(h('div',{class:'big'},'🔐'),h('p',{},'Seu cofre está vazio.'),h('div',{class:'row',style:'justify-content:center'},h('button',{class:'btn primary',onclick:()=>openEdit()},'Adicionar senha'),h('button',{class:'btn',onclick:()=>openImport()},'Importar em lote')));
+    else if(!SC.length&&!q) empty.append(h('div',{class:'big'},PREFS.space==='prof'?'💼':'👤'),h('p',{},'Nada neste espaço ainda.'),h('div',{class:'row',style:'justify-content:center'},h('button',{class:'btn primary',onclick:()=>openEdit()},'Adicionar senha'),h('button',{class:'btn',onclick:()=>openOrganize()},'Separar as que já tenho')));
     else empty.append(h('div',{class:'big'},'🔎'),h('p',{},'Nada encontrado.'),q?h('button',{class:'btn primary',onclick:()=>openEdit({name:$('#q').value})},`Adicionar "${$('#q').value}"`):null);
     return;
   }
   empty.classList.add('hidden');
   for(const it of list){
     const x=inf[it.id];
-    const tags=[]; if(x.weak) tags.push(h('span',{class:'tag bad'},'fraca')); if(x.reused) tags.push(h('span',{class:'tag warn'},'repetida')); if(x.old) tags.push(h('span',{class:'tag warn'},'antiga'));
+    const tags=[]; if(PREFS.space==='all'&&spaceOf(it)==='prof') tags.push(h('span',{class:'tag'},'💼 profissional')); if(x.weak) tags.push(h('span',{class:'tag bad'},'fraca')); if(x.reused) tags.push(h('span',{class:'tag warn'},'repetida')); if(x.old) tags.push(h('span',{class:'tag warn'},'antiga'));
     const url=fullUrl(it.url);
     L.append(h('div',{class:'card',style:'--cat:'+(CAT_COLOR[it.cat]||'var(--accent)'),onclick:()=>openView(it)},
       avatar(it),
@@ -976,7 +1004,7 @@ function openView(it){
     ...(it.fields||[]).map(f=>line(f.label||'Campo',f.value,{secret:!!f.secret})),
     line('E-mail de recuperação',it.recEmail),
     it.notes?h('div',{class:'vnotes'},it.notes):null);
-  const m=modal({title:CAT_NAME[it.cat]||'Senha',body,onclose:()=>clearInterval(otpTimer),foot:[
+  const m=modal({title:(CAT_NAME[it.cat]||'Senha')+' · '+(spaceOf(it)==='prof'?'Profissional':'Pessoal'),body,onclose:()=>clearInterval(otpTimer),foot:[
     url?h('button',{class:'btn',onclick:()=>window.open(url,'_blank','noopener')},h('span',{html:ICONS.ext}),'Abrir site'):null,
     h('div',{class:'grow'}),
     h('button',{class:'btn primary',onclick:()=>{ m.close(); openEdit(it); }},'Editar')]});
@@ -1075,12 +1103,15 @@ function openEdit(orig){
   const qrIn=h('input',{type:'file',accept:'image/*',class:'hidden',onchange:async e=>{ const file=e.target.files[0]; e.target.value=''; if(!file) return; try{ f.otp.value=await readQR(file); tickOtp(); toast('QR code lido ✔'); }catch(err){ toast(err.message); } }});
 
   // categoria / site / nome
+  let sp=it.id||it.space?spaceOf(it):(PREFS.space==='prof'?'prof':'pessoal'), spTouched=!!it.id||PREFS.space!=='all';
+  const spSeg=spaceSeg(()=>sp,v=>{ sp=v; spTouched=true; });
+  const autoSpace=()=>{ if(!spTouched){ sp=f.cat.value==='trabalho'?'prof':'pessoal'; spSeg.redraw(); } };
   let nameTouched=!!it.name, catTouched=!!it.cat;
-  f.name.addEventListener('input',()=>{ nameTouched=true; const g=guessFromName(f.name.value); if(g&&!f.url.value&&!catTouched){ f.cat.value=g[1]; applyTemplate(); } drawAv(); });
-  f.cat.addEventListener('change',()=>{ catTouched=true; applyTemplate(); });
+  f.name.addEventListener('input',()=>{ nameTouched=true; const g=guessFromName(f.name.value); if(g&&!f.url.value&&!catTouched){ f.cat.value=g[1]; applyTemplate(); autoSpace(); } drawAv(); });
+  f.cat.addEventListener('change',()=>{ catTouched=true; applyTemplate(); autoSpace(); });
   f.url.addEventListener('input',()=>{
     const d=domainOf(f.url.value);
-    if(d){ if(!nameTouched) f.name.value=prettyName(d); if(!catTouched){ const c=guessCat(d); if(c){ f.cat.value=c; applyTemplate(); } } }
+    if(d){ if(!nameTouched) f.name.value=prettyName(d); if(!catTouched){ const c=guessCat(d); if(c){ f.cat.value=c; applyTemplate(); autoSpace(); } } }
     drawAv();
   });
   const favBtn=h('button',{type:'button',class:'ib'+(it.fav?' on':''),title:'Favorita',html:it.fav?ICONS.starf:ICONS.star,onclick:()=>{ it.fav=!it.fav; favBtn.classList.toggle('on',it.fav); favBtn.innerHTML=it.fav?ICONS.starf:ICONS.star; }});
@@ -1101,6 +1132,7 @@ function openEdit(orig){
   const body=h('div',{},dls,
     h('div',{class:'row',style:'margin-top:12px'},avBox,h('div',{class:'grow'},h('div',{class:'small muted'},isNew?'Nova senha':'Editando'),h('div',{style:'font-weight:600'},it.name||'—'),!isNew&&it.passChanged?h('div',{class:'small muted'},'Senha alterada '+fmtAge(it.passChanged)):null),favBtn),
     imgRow,
+    h('label',{class:'f'},'Espaço'),spSeg,
     h('label',{class:'f'},'Site / link'),f.url,
     h('div',{class:'two'},h('div',{},h('label',{class:'f'},'Nome'),f.name),h('div',{},h('label',{class:'f'},'Categoria'),f.cat)),
     section('Login',h('p',{class:'small muted',style:'margin:0'},'Preencha só o que o site usa. Pode ser um, dois ou os três.'),
@@ -1136,7 +1168,7 @@ function openEdit(orig){
     const now=Date.now();
     const fields=fieldRows.map(r=>({label:r.lab.value.trim(),value:r.val.value,secret:r.sec.checked})).filter(x=>x.value);
     const next=Object.assign({},it,{name,url,email:f.email.value.trim(),login:f.login.value.trim(),cpf:f.cpf.value.trim(),recEmail:f.recEmail.value.trim(),
-      pass:f.pass.value,otp,fields,cat:f.cat.value||(guessCat(domainOf(url))||'outros'),notes:f.notes.value,updated:now});
+      pass:f.pass.value,otp,fields,cat:f.cat.value||(guessCat(domainOf(url))||'outros'),notes:f.notes.value,space:sp,updated:now});
     delete next.user;
     if(isNew){ next.id=uid(); next.created=now; next.passChanged=now; next.history=[]; }
     else if(orig.pass!==next.pass){ next.history=[{p:orig.pass,d:orig.passChanged||orig.created||now},...(orig.history||[])].filter(x=>x.p).slice(0,10); next.passChanged=now; }
@@ -1215,63 +1247,213 @@ function parseImport(text){
     return {name,url,user:e.user.trim(),pass:e.pass.trim(),notes:e.notes.join('\n'),ok:!!(name&&(e.pass||e.user))};
   });
 }
-function openImport(first){
-  const ta=h('textarea',{rows:9,placeholder:`Cole aqui as notas do Keep. Entendo vários formatos, por exemplo:
+/* =====================================================================
+   PLANILHA MODELO (.xlsx) — lida e criada aqui mesmo, sem enviar a ninguém
+   ===================================================================== */
+// [coluna do modelo, destino, largura, apelidos aceitos (Chrome, Bitwarden, exportação do Cofre)]
+const COLS=[
+  ['Espaço','space',14,'space,pessoal ou profissional,tipo'],['Categoria','cat',16,'category'],['Nome','name',24,'name,titulo,title,servico'],['Site','url',28,'url,link,login_uri,website,endereco'],
+  ['E-mail','email',28,'email'],['Usuário','login',20,'login'],['CPF','cpf',17,''],['Senha','pass',22,'password,login_password,senha de acesso'],
+  ['Chave 2FA','otp',22,'totp,login_totp,otpauth,2fa,chave do autenticador'],['E-mail de recuperação','recEmail',28,'recovery_email'],
+  ['Agência','#',11,''],['Conta','#',14,''],['Assinatura eletrônica','#*',20,''],
+  ['Número do cartão','#',22,''],['Nome no cartão','#',22,''],['Validade','#',12,''],['CVV','#*',8,''],['Senha do cartão','#*',16,''],
+  ['Número do documento','#Número',20,''],['Órgão emissor','#',15,''],['Data de emissão','#',16,''],
+  ['Telefone','#',17,''],['PIN','#*',10,''],['Favorita','fav',10,'favorite'],['Notas','notes',40,'note,notes,observacao,observacoes']];
+const COL_IGNORE=new Set(['folder','type','reprompt','fields']); // colunas técnicas do Bitwarden
+const colKey=s=>norm(s).replace(/[^a-z0-9]/g,'');
+const COL_MAP=(()=>{ const m={}; COLS.forEach(c=>[c[0],...c[3].split(',')].filter(Boolean).forEach(a=>m[colKey(a)]=c)); ['username','loginusername'].forEach(a=>m[a]=['','user']); return m; })();
 
-Netflix - meuemail@gmail.com - minhaSenha123
-Steam: usuario123 senha456
-nubank.com.br | 123.456.789-00 | S3nha!
-
-Instagram
-login: @meuperfil
-senha: abc123`});
-  const prev=h('div');
-  let rows=[];
-  const draw=()=>{
-    prev.innerHTML='';
-    if(!rows.length) return;
-    const tb=h('tbody');
-    rows.forEach(r=>{
-      const cb=h('input',{type:'checkbox',onchange:e=>r.ok=e.target.checked}); cb.checked=r.ok;
-      const inp=(k,cls)=>h('input',{value:r[k],class:cls||'',oninput:e=>r[k]=e.target.value});
-      tb.append(h('tr',{},h('td',{},cb),h('td',{},avatar(r)),h('td',{},inp('name')),h('td',{},inp('user')),h('td',{},inp('pass','mono'))));
+function xmlEsc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function colName(i){ let s=''; for(i++;i>0;i=Math.floor((i-1)/26)) s=String.fromCharCode(65+(i-1)%26)+s; return s; }
+function crc32(u8){ let c=~0; for(const b of u8){ c^=b; for(let k=0;k<8;k++) c=c&1?(c>>>1)^0xEDB88320:c>>>1; } return ~c>>>0; }
+function zipStore(files){
+  const parts=[], dir=[]; let off=0;
+  for(const [name,text] of files){
+    const n=TE.encode(name), d=TE.encode(text), crc=crc32(d);
+    const head=(sig,extra)=>{ const b=new DataView(new ArrayBuffer(extra?46:30)); let p=0; const w2=v=>{b.setUint16(p,v,true);p+=2;}, w4=v=>{b.setUint32(p,v,true);p+=4;};
+      w4(sig); if(extra) w2(20); w2(20); w2(0x800); w2(0); w2(0); w2(0x5C21); w4(crc); w4(d.length); w4(d.length); w2(n.length); w2(0); if(extra){ w2(0); w2(0); w2(0); w4(0); w4(off); } return new Uint8Array(b.buffer); };
+    dir.push(head(0x02014b50,true),n); const l=head(0x04034b50,false); parts.push(l,n,d); off+=l.length+n.length+d.length;
+  }
+  const size=dir.reduce((a,x)=>a+x.length,0), e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true); e.setUint16(8,files.length,true); e.setUint16(10,files.length,true); e.setUint32(12,size,true); e.setUint32(16,off,true);
+  return new Blob([...parts,...dir,new Uint8Array(e.buffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+function templateXlsx(){
+  // '<'+'?' separado: junto, o Google trataria como código dele
+  const X='<'+'?xml version="1.0" encoding="UTF-8" standalone="yes"?'+'>\n', PR='xmlns="http://schemas.openxmlformats.org/package/2006/relationships"', NS='xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"', RT='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const cell=(c,r,v,s)=>v===''?`<c r="${colName(c)}${r}" s="${s}"/>`:`<c r="${colName(c)}${r}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+  const row=(r,vals,s)=>`<row r="${r}">${vals.map((v,c)=>cell(c,r,v,s)).join('')}</row>`;
+  const heads=COLS.map(c=>c[0]), last=colName(COLS.length-1), vazio=heads.map(()=>'');
+  const dv=(col,list)=>`<dataValidation type="list" allowBlank="1" showErrorMessage="0" sqref="${col}2:${col}1000"><formula1>"${list}"</formula1></dataValidation>`;
+  const at=k=>colName(COLS.findIndex(c=>c[1]===k));
+  const senhas=X+`<worksheet ${NS}><sheetViews><sheetView workbookViewId="0" tabSelected="1"><pane xSplit="3" ySplit="1" topLeftCell="D2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols>${COLS.map((c,i)=>`<col min="${i+1}" max="${i+1}" width="${c[2]}" style="1" customWidth="1"/>`).join('')}</cols><sheetData>${row(1,heads,2)}${Array.from({length:200},(_,i)=>row(i+2,vazio,1)).join('')}</sheetData><autoFilter ref="A1:${last}201"/><dataValidations count="3">${dv(at('space'),'Pessoal,Profissional')}${dv(at('cat'),CATS.map(c=>c[1]).join(','))}${dv(at('fav'),'Sim')}</dataValidations></worksheet>`;
+  const ajuda=[['Como preencher',3],['Uma linha para cada senha, na aba "Senhas". Só o Nome (ou o Site) é obrigatório; deixe em branco o que não usar.',1],['Espaço: Pessoal ou Profissional. Em branco, vale o que você escolher na hora de importar.',1],['Categoria: escolha na lista. Em branco, o Cofre descobre pelo site.',1],['E-mail, Usuário e CPF: preencha só o que o site usa. Pode ser um, dois ou os três.',1],['Chave 2FA: a chave do autenticador (letras e números) ou o link otpauth://.',1],['Agência, Conta e Assinatura eletrônica: para bancos. Número do cartão até Senha do cartão: para cartões.',1],['Número do documento, Órgão emissor e Data de emissão: para documentos. Validade serve para cartões e documentos.',1],['Precisa de outro dado? Crie uma coluna nova com o nome que quiser: ela vira um campo extra no Cofre.',1],['Pode mudar a ordem das colunas ou apagar as que não usa. Só não mude o nome delas.',1],['',1],['Como importar',3],['No Cofre: ⚙ → Importar em lote → Escolher planilha. Você confere tudo antes de salvar.',1],['',1],['⚠ Este arquivo mostra as senhas abertas. Depois de importar, apague o arquivo e esvazie a lixeira.',4],['Evite salvar em pasta da empresa ou mandar por e-mail/WhatsApp.',4],['',1],['Exemplos',3]];
+  const ex=[['Espaço','Categoria','Nome','Site','E-mail','Usuário','Senha'],['Pessoal','Streaming','Netflix','netflix.com','voce@exemplo.com','','Exemplo#1'],['Profissional','Trabalho','Sistema da empresa','sistema.exemplo.com','','seu.usuario','Exemplo#2']];
+  const como=X+`<worksheet ${NS}><cols><col min="1" max="7" width="22" customWidth="1"/></cols><sheetData>${ajuda.map(([t,s],i)=>row(i+1,[t],s)).join('')}${ex.map((v,i)=>row(ajuda.length+1+i,v,i?1:2)).join('')}</sheetData></worksheet>`;
+  return zipStore([
+    ['[Content_Types].xml',X+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'],
+    ['_rels/.rels',X+`<Relationships ${PR}><Relationship Id="rId1" Type="${RT}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml',X+`<workbook ${NS} xmlns:r="${RT}"><sheets><sheet name="Senhas" sheetId="1" r:id="rId1"/><sheet name="Como preencher" sheetId="2" r:id="rId2"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Senhas!$A$1:$${last}$201</definedName></definedNames></workbook>`],
+    ['xl/_rels/workbook.xml.rels',X+`<Relationships ${PR}><Relationship Id="rId1" Type="${RT}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${RT}/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="${RT}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml',X+`<styleSheet ${NS}><fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFC0392B"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF4A63D8"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5"><xf xfId="0"/><xf numFmtId="49" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="1" fillId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/><xf fontId="2" xfId="0" applyFont="1"/><xf fontId="3" xfId="0" applyFont="1"/></cellXfs></styleSheet>`],
+    ['xl/worksheets/sheet1.xml',senhas],['xl/worksheets/sheet2.xml',como]]);
+}
+async function unzip(buf){
+  const b=new Uint8Array(buf), v=new DataView(buf); let e=b.length-22; while(e>=0&&v.getUint32(e,true)!==0x06054b50) e--;
+  if(e<0) throw new Error('Esse arquivo não é uma planilha .xlsx. Se for .xls antigo, salve de novo como .xlsx.');
+  const out={}; let p=v.getUint32(e+16,true);
+  for(let i=v.getUint16(e+10,true);i>0;i--){
+    const m=v.getUint16(p+10,true), cs=v.getUint32(p+20,true), nl=v.getUint16(p+28,true), o=v.getUint32(p+42,true), name=TD.decode(b.subarray(p+46,p+46+nl));
+    const st=o+30+v.getUint16(o+26,true)+v.getUint16(o+28,true), d=b.subarray(st,st+cs);
+    out[name.replace(/\\/g,'/')]=async()=>m===0?TD.decode(d):new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    p+=46+nl+v.getUint16(p+30,true)+v.getUint16(p+32,true);
+  }
+  return out;
+}
+async function readXlsx(buf){
+  const z=await unzip(buf), xml=async f=>{ const k=Object.keys(z).find(n=>n.toLowerCase()===f.toLowerCase()); return k?new DOMParser().parseFromString(await z[k](),'application/xml'):null; };
+  const all=(n,t)=>[...n.getElementsByTagNameNS('*',t)], txt=n=>all(n,'t').filter(t=>t.parentNode.localName!=='rPh').map(t=>t.textContent).join('');
+  const wb=await xml('xl/workbook.xml'), rels=await xml('xl/_rels/workbook.xml.rels'); if(!wb||!rels) throw new Error('Não consegui abrir essa planilha (ela tem senha?).');
+  const sheets=all(wb,'sheet'), sh=sheets.find(s=>norm(s.getAttribute('name'))==='senhas')||sheets[0];
+  const rid=[...sh.attributes].find(a=>a.localName==='id'&&a.name!=='id').value, target=all(rels,'Relationship').find(r=>r.getAttribute('Id')===rid).getAttribute('Target');
+  const doc=await xml(target.startsWith('/')?target.slice(1):'xl/'+target), ss=await xml('xl/sharedStrings.xml'), shared=ss?all(ss,'si').map(txt):[];
+  return all(doc,'row').map(r=>{ const o=[]; let next=0; for(const c of all(r,'c')){
+    const ref=(c.getAttribute('r')||'').replace(/\d/g,''), i=ref?[...ref].reduce((a,x)=>a*26+x.charCodeAt(0)-64,0)-1:next; next=i+1;
+    const t=c.getAttribute('t'), vn=all(c,'v')[0], val=vn?vn.textContent:'';
+    o[i]=t==='s'?(shared[+val]||''):t==='inlineStr'?txt(c):t==='b'?(val==='1'?'Sim':''):t==='e'?'':(!t||t==='n')&&/e/i.test(val)&&Number.isInteger(+val)?BigInt(+val).toString():val;
+  } return Array.from(o,x=>x||''); });
+}
+function readCsv(text){
+  text=text.replace(/^\uFEFF/,''); const head=text.split(/\r?\n/,1)[0], sep=['\t',';',','].map(s=>[s,head.split(s).length]).sort((a,b)=>b[1]-a[1])[0][0];
+  const rows=[]; let r=[], c='', q=false;
+  for(let i=0;i<text.length;i++){ const x=text[i];
+    if(q){ if(x==='"'){ if(text[i+1]==='"'){ c+='"'; i++; } else q=false; } else c+=x; }
+    else if(x==='"'&&c==='') q=true; else if(x===sep){ r.push(c); c=''; } else if(x==='\n'){ r.push(c.replace(/\r$/,'')); rows.push(r); r=[]; c=''; } else c+=x; }
+  r.push(c.replace(/\r$/,'')); rows.push(r); return rows;
+}
+/** linhas da planilha → itens; devolve null se não achar o cabeçalho do modelo */
+function tableItems(rows){
+  const hi=rows.slice(0,10).findIndex(r=>{ const k=r.map(c=>(COL_MAP[colKey(c)]||[])[1]).filter(Boolean); return k.length>=2&&(k.includes('name')||k.includes('url')); });
+  if(hi<0) return null;
+  const heads=rows[hi].map(x=>String(x||'').trim()), catOf={}; CATS.forEach(([k,l])=>{ catOf[colKey(l)]=k; catOf[k]=k; });
+  return rows.slice(hi+1).filter(r=>r.some(c=>String(c||'').trim())).map(r=>{
+    const it={name:'',url:'',email:'',login:'',cpf:'',recEmail:'',otp:'',pass:'',notes:'',cat:'',space:'',fav:false,fields:[]}, warn=[];
+    heads.forEach((hd,i)=>{
+      const raw=String(r[i]==null?'':r[i]), v=raw.trim(); if(!hd||!v) return; const key=colKey(hd), c=COL_MAP[key]; if(COL_IGNORE.has(key)) return;
+      if(!c||c[1][0]==='#'){ const dest=c?c[1].replace(/^#\*?/,''):'', label=dest||(c?c[0]:hd);
+        const val=/^(validade|datadeemissao)$/.test(key)&&/^\d{5}$/.test(v)?new Date(Date.UTC(1899,11,30+ +v)).toLocaleDateString('pt-BR',{timeZone:'UTC'}):v; // data que o Excel transformou em número
+        it.fields.push({label,value:val,secret:c?c[1][1]==='*':SECRET_LABEL.test(hd)||/secret/i.test(hd)}); return; }
+      const k=c[1];
+      if(k==='space'){ const n=norm(v); it.space=/^(prof|trab|empresa|corp)/.test(n)?'prof':/^pes/.test(n)?'pessoal':''; if(!it.space) warn.push('espaço não reconhecido'); }
+      else if(k==='cat'){ it.cat=catOf[colKey(v)]||''; if(!it.cat) warn.push('categoria não reconhecida'); }
+      else if(k==='fav') it.fav=/^(s|sim|1|x|true|yes)$/i.test(v);
+      else if(k==='user'){ const t=classifyId(v); if(!it[t]) it[t]=t==='cpf'?fmtCpf(v.replace(/\D/g,'')):v; }
+      else if(k==='cpf'){ const d=v.replace(/\D/g,''); if(d.length>=9&&d.length<=11) it.cpf=fmtCpf(d.padStart(11,'0')); else { it.cpf=v; warn.push('confira o CPF'); } }
+      else if(k==='otp'){ try{ base32Decode(parseOtp(v).secret); it.otp=v; }catch{ it.fields.push({label:'Chave 2FA (conferir)',value:v,secret:true}); warn.push('chave 2FA inválida: foi para um campo extra'); } }
+      else it[k]=k==='pass'?raw:v;
     });
-    prev.append(h('p',{class:'small muted'},`Encontrei ${rows.length} item(s). Confira e corrija antes de importar — dá pra editar direto na tabela:`),
-      h('div',{style:'overflow:auto'},h('table',{class:'imp'},h('thead',{},h('tr',{},h('th',{}),h('th',{}),h('th',{},'Nome'),h('th',{},'Login (e-mail/usuário/CPF)'),h('th',{},'Senha'))),tb)));
-    goBtn.textContent=`Importar ${rows.length}`; goBtn.disabled=false;
+    const d=domainOf(it.url||it.name); if(!it.url&&d){ it.url=it.name; it.name=''; } if(!it.name) it.name=prettyName(domainOf(it.url)||'')||it.url;
+    if(!it.url){ const g=guessFromName(it.name); if(g) it.url=g[0]; }
+    if(!it.name) warn.push('sem nome e sem site');
+    return Object.assign(it,{warn});
+  });
+}
+async function readTableFile(file){
+  if(file.size>5e6) throw new Error('Arquivo grande demais (máximo 5 MB).');
+  const buf=await file.arrayBuffer(), b=new Uint8Array(buf);
+  let rows; if(b[0]===0x50&&b[1]===0x4B) rows=await readXlsx(buf);
+  else if(b[0]===0xD0&&b[1]===0xCF) throw new Error('Esse é o formato antigo (.xls) ou a planilha tem senha. Salve como .xlsx sem senha.');
+  else { let t; try{ t=new TextDecoder('utf-8',{fatal:true}).decode(b); }catch{ t=new TextDecoder('windows-1252').decode(b); } rows=readCsv(t); }
+  const its=tableItems(rows); if(!its) throw new Error('Não achei as colunas do modelo. A primeira linha precisa ter pelo menos Nome (ou Site) e Senha.');
+  if(!its.length) throw new Error('A planilha está vazia: preencha a aba "Senhas" a partir da linha 2.');
+  return its;
+}
+function saveBlob(blob,name){ const u=URL.createObjectURL(blob), a=h('a',{href:u,download:name}); document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),30000); }
+
+/* ---------- Importar em lote ---------- */
+function sameItem(a,b){
+  const da=domainOf(a.url), site=(da&&da===domainOf(b.url))||(norm(a.name).trim()&&norm(a.name).trim()===norm(b.name).trim());
+  if(!site) return false; const L=x=>ids(x).map(y=>norm(y[2]).trim()), x=L(a), y=L(b);
+  return x.length&&y.length ? x.some(v=>y.includes(v)) : !x.length&&!y.length;
+}
+/** junta a linha importada ao item existente: só o que veio preenchido; nunca apaga nada */
+function mergeItem(old,r,now){
+  const n=Object.assign({},old,{fields:(old.fields||[]).map(x=>Object.assign({},x))}); let ch=false;
+  for(const k of ['url','email','login','cpf','recEmail','otp','notes','cat','space']) if(r[k]&&r[k]!==(k==='space'?spaceOf(old):old[k])){ n[k]=r[k]; ch=true; }
+  if(r.fav&&!old.fav){ n.fav=true; ch=true; }
+  r.fields.forEach(f=>{ const e=n.fields.find(x=>norm(x.label)===norm(f.label)); if(!e){ n.fields.push(f); ch=true; } else if(e.value!==f.value){ e.value=f.value; ch=true; } });
+  if(r.pass&&r.pass!==old.pass){ if(old.pass) n.history=[{p:old.pass,d:old.passChanged||old.created||now},...(old.history||[])].slice(0,10); n.pass=r.pass; n.passChanged=now; ch=true; }
+  if(ch) n.updated=now; return ch?n:null;
+}
+function openImport(first){
+  let rows=[], busy=false;
+  const prev=h('div'), err=h('div',{class:'err'});
+  let space=PREFS.space==='prof'?'prof':'pessoal';
+  const spSeg=spaceSeg(()=>space,v=>{ space=v; draw(); });
+  const setRows=its=>{ rows=its.map((it,i)=>{
+      const r={it,id:uid()}; const dupF=its.slice(0,i).some(x=>sameItem(x,it)&&x.pass===it.pass); const old=ITEMS.find(x=>sameItem(x,it));
+      if(!it.name){ r.st='sem nome'; r.no=true; } else if(dupF) r.st='repetida no arquivo';
+      else if(old){ r.old=old; if(mergeItem(old,it,0)) r.st='já existe, com dados diferentes: marque para atualizar'; else { r.st='já está no cofre'; r.no=true; } }
+      r.ok=!r.st; return r; }); err.textContent=''; draw(); };
+  const count=()=>{ const s=rows.filter(r=>r.ok), up=s.filter(r=>r.old).length, nw=s.length-up; goBtn.disabled=!s.length||busy;
+    goBtn.textContent=s.length?[nw?`Importar ${nw}`:'',up?`${nw?'atualizar':'Atualizar'} ${up}`:''].filter(Boolean).join(' e '):'Importar'; };
+  const draw=()=>{
+    prev.innerHTML=''; count(); if(!rows.length) return;
+    const nn=rows.filter(r=>!r.st).length, ex=rows.filter(r=>r.old).length;
+    const tb=h('tbody');
+    rows.forEach(r=>{ const it=r.it, cb=h('input',{type:'checkbox',disabled:!!r.no,'aria-label':'Importar '+it.name,onchange:e=>{ r.ok=e.target.checked; count(); }}); cb.checked=r.ok;
+      const inp=(k,cls)=>h('input',{value:it[k],class:cls||'',oninput:e=>{ it[k]=e.target.value; if(k==='name'&&r.st==='sem nome'&&it.name){ r.st=''; r.no=false; r.ok=true; draw(); } }});
+      const n=it.fields.length+(it.otp?1:0)+(it.recEmail?1:0)+(it.notes?1:0), sp=it.space||space;
+      tb.append(h('tr',{},h('td',{},cb),h('td',{},avatar(it)),
+        h('td',{},inp('name'),h('div',{class:'small muted'},`${sp==='prof'?'💼 Profissional':'👤 Pessoal'} · ${CAT_NAME[it.cat||autoCat(it)]}${n?` · +${n} dado${n>1?'s':''}`:''}`),
+          r.st?h('div',{class:'small',style:'color:var(--warn)'},r.st):null,(it.warn||[]).length?h('div',{class:'small',style:'color:var(--warn)'},'⚠️ '+it.warn.join('; ')):null),
+        h('td',{class:'small'},ids(it).map(x=>x[1]).join(' · ')||'—'),h('td',{},inp('pass','mono')))); });
+    prev.append(h('p',{class:'small'},`Encontrei ${rows.length}: ${nn} nova${nn!==1?'s':''}${ex?`, ${ex} que já existe${ex!==1?'m':''}`:''}. Confira antes de importar:`),
+      h('div',{style:'overflow:auto'},h('table',{class:'imp'},h('thead',{},h('tr',{},...['','','Nome','Login','Senha'].map(t=>h('th',{},t)))),tb)));
   };
-  ta.addEventListener('input',()=>{ rows=parseImport(ta.value); draw(); });
+  const autoCat=it=>{ const tem=l=>it.fields.some(x=>x.label===l); return tem('Número do cartão')||tem('CVV')?'cartoes':tem('Órgão emissor')||tem('Número')?'documentos':tem('Agência')?'banco':autoCatSite(it); };
+  const autoCatSite=it=>guessCat(domainOf(it.url))||(guessFromName(it.name)||[])[1]||'outros';
+  const fileIn=h('input',{type:'file',accept:'.xlsx,.csv,.tsv,.txt',class:'hidden',onchange:async e=>{ const f=e.target.files[0]; e.target.value=''; if(f) load(f); }});
+  const load=async f=>{ try{ setRows(await readTableFile(f)); prev.scrollIntoView({block:'nearest'}); }catch(ex){ rows=[]; draw(); err.textContent=ex.message||'Não consegui ler esse arquivo.'; } };
+  const ta=h('textarea',{rows:6,'aria-label':'Texto para importar',placeholder:`Cole linhas copiadas do Excel ou Google Planilhas (com o cabeçalho), ou uma nota do Keep:\n\nNetflix - meuemail@gmail.com - minhaSenha123\nSteam: usuario123 senha456`,oninput:()=>{
+    const t=ta.value; if(!t.trim()){ rows=[]; draw(); return; }
+    const tab=/[\t;,]/.test(t.split('\n',1)[0])?tableItems(readCsv(t)):null;
+    setRows(tab||parseImport(t).map(e=>{ const it={name:e.name,url:e.url,email:'',login:'',cpf:'',recEmail:'',otp:'',pass:e.pass,notes:e.notes,cat:'',space:'',fav:false,fields:[],warn:[]}; const k=classifyId(e.user); if(k) it[k]=k==='cpf'?fmtCpf(e.user.replace(/\D/g,'')):e.user.trim(); return it; })); }});
   const goBtn=h('button',{class:'btn primary',disabled:true,onclick:async()=>{
-    const sel=rows.filter(r=>r.ok&&(r.name||r.url));
-    if(!sel.length){ toast('Nada selecionado'); return; }
-    goBtn.disabled=true; goBtn.innerHTML='<span class="spinner"></span> Criptografando…';
+    const sel=rows.filter(r=>r.ok&&!r.no&&(r.it.name||r.it.url)); if(!sel.length||busy) return;
+    busy=true; goBtn.disabled=true; goBtn.innerHTML='<span class="spinner"></span> Criptografando…';
     try{
-      const now=Date.now(); const news=[], payload=[];
-      for(const r of sel){
-        const it={id:uid(),name:r.name||prettyName(domainOf(r.url)),url:r.url,email:'',login:'',cpf:'',recEmail:'',otp:'',fields:[],pass:r.pass,notes:r.notes,cat:guessCat(domainOf(r.url))||(guessFromName(r.name)||[])[1]||'outros',fav:false,img:'',history:[],created:now,updated:now,passChanged:now};
-        const k=classifyId(r.user); if(k) it[k]=k==='cpf'?fmtCpf(r.user.replace(/\D/g,'')):r.user.trim();
-        const {id,...data}=it; payload.push({id,d:await seal(KEY,data)}); news.push(it);
-      }
-      await api.saveMany(payload);
-      MUT++; payload.forEach(p=>CIPHER.set(p.id,p.d)); pwaStore();
-      ITEMS.push(...news); m.close(); render();
-      toast(`${news.length} senha(s) importada(s) ✔  Agora apague a nota do Keep!`);
-    }catch(e){ toast('Erro: '+e.message); goBtn.disabled=false; goBtn.textContent='Tentar de novo'; }
+      const now=Date.now(), news=[], ups=[];
+      for(const r of sel){ const {warn,...d}=r.it; d.space=d.space||space; 
+        if(r.old){ const cur=ITEMS.find(x=>x.id===r.old.id), n=cur&&mergeItem(cur,r.it,now); if(n) ups.push(n); }
+        else news.push(Object.assign(d,{id:r.id,cat:d.cat||autoCat(d),img:'',history:[],created:now,updated:now,passChanged:now})); }
+      const payload=[]; for(const it of news){ const {id,...data}=it, d=await seal(KEY,data); if(d.length>49000) throw new Error(`"${it.name}" tem texto demais. Encurte as notas.`); payload.push({id,d}); }
+      if(payload.length){ await api.saveMany(payload); MUT++; payload.forEach(p=>CIPHER.set(p.id,p.d)); pwaStore(); ITEMS.push(...news); }
+      for(const n of ups){ await persist(n); ITEMS[ITEMS.findIndex(x=>x.id===n.id)]=n; }
+      m.close(); render();
+      toast([news.length?`${news.length} importada(s)`:'',ups.length?`${ups.length} atualizada(s)`:''].filter(Boolean).join(' e ')+' ✔ Agora apague o arquivo ou a nota!',{label:'Ok',run(){}});
+    }catch(e){ err.textContent='Erro: '+e.message; busy=false; count(); }
   }},'Importar');
-  const m=modal({title:'Importar senhas do Google Keep',wide:true,body:h('div',{},
-    first?h('p',{},'🎉 Cofre criado! Quer trazer as senhas que estão no Keep? Abra a nota no Keep, selecione tudo (Ctrl+A), copie e cole aqui.'):h('p',{class:'muted small'},'Abra a nota no Keep, copie o texto e cole abaixo. Nada é enviado antes de você confirmar.'),
-    ta,prev,
-    h('p',{class:'small',style:'color:var(--warn)'},'Depois de importar, apague a nota do Keep (e esvazie a lixeira do Keep) para não deixar as senhas expostas lá.')),
-    foot:[h('button',{class:'btn ghost',onclick:()=>m.close()},first?'Agora não':'Cancelar'),goBtn]});
-  ta.focus();
+  const step=(t,...k)=>h('div',{class:'sec'},h('h3',{},t),...k);
+  const body=h('div',{},
+    first?h('p',{},'🎉 Cofre criado! Quer trazer suas senhas de uma vez?'):null,
+    step('1. Baixe o modelo',h('p',{class:'small muted'},'Planilha com todas as colunas: login, 2FA, banco, cartão, documento… Preencha só o que usar. As instruções vão na segunda aba.'),
+      h('div',{class:'row wrap'},h('button',{class:'btn',onclick:()=>{ try{ saveBlob(templateXlsx(),'modelo-cofre.xlsx'); toast('Modelo baixado ✔'); }catch{ toast('Download bloqueado: use "Copiar colunas"'); } }},'⬇ Baixar modelo (Excel)'),
+        h('button',{class:'btn ghost',onclick:()=>copy(COLS.map(c=>c[0]).join('\t'),'Colunas copiadas: cole na célula A1 do Google Planilhas')},'Copiar colunas'))),
+    step('2. Traga de volta',h('div',{class:'row wrap',style:'margin-bottom:10px'},h('button',{class:'btn primary',onclick:()=>fileIn.click()},'📂 Escolher planilha'),fileIn,h('span',{class:'small muted'},'Também aceita o CSV do Chrome e do Bitwarden')),
+      ta,h('label',{class:'f'},'Quando a linha não disser o espaço, guardar em'),spSeg),
+    err,prev,
+    h('p',{class:'small',style:'color:var(--warn)'},'O arquivo é lido só neste aparelho. Ele mostra as senhas abertas: depois de importar, apague o arquivo (ou a nota do Keep) e esvazie a lixeira.'));
+  const m=modal({title:'Importar em lote',wide:true,body,foot:[h('button',{class:'btn ghost',onclick:()=>m.close()},first?'Agora não':'Cancelar'),goBtn]});
+  body.addEventListener('dragover',e=>e.preventDefault()); body.addEventListener('drop',e=>{ e.preventDefault(); const f=e.dataTransfer.files[0]; if(f) load(f); });
 }
 
 /* ---------- Saúde das senhas ---------- */
 async function sha1Hex(s){ const b=await crypto.subtle.digest('SHA-1',TE.encode(s)); return Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('').toUpperCase(); }
 function openHealth(){
   const inf=analyze();
-  const weak=ITEMS.filter(i=>inf[i.id].weak), reused=ITEMS.filter(i=>inf[i.id].reused), old=ITEMS.filter(i=>inf[i.id].old), noPass=ITEMS.filter(i=>!i.pass);
-  const total=ITEMS.length||1;
+  const SC=inSpace(), weak=SC.filter(i=>inf[i.id].weak), reused=SC.filter(i=>inf[i.id].reused), old=SC.filter(i=>inf[i.id].old), noPass=SC.filter(i=>!i.pass);
+  const total=SC.length||1;
   const score=Math.round(100*(1-(new Set([...weak,...reused].map(i=>i.id)).size)/total));
   const listOf=(arr,why)=>arr.length?h('div',{},...arr.map(it=>h('div',{class:'card',style:'margin-top:6px',onclick:()=>{m.close();openEdit(it);}},avatar(it),h('div',{class:'info'},h('div',{class:'nm'},it.name),h('div',{class:'sub'},why(it))),h('span',{class:'btn small'},'Trocar')))):h('p',{class:'muted small'},'Nenhuma 🎉');
   const pwnBox=h('div');
@@ -1279,7 +1461,7 @@ function openHealth(){
     pwnBtn.disabled=true; pwnBtn.innerHTML='<span class="spinner"></span> Verificando…';
     const hit=[]; const cache={};
     try{
-      for(const it of ITEMS){ if(!it.pass) continue;
+      for(const it of SC){ if(!it.pass) continue;
         const hx=await sha1Hex(it.pass), pre=hx.slice(0,5), suf=hx.slice(5);
         if(!cache[pre]) cache[pre]=await fetch('https://api.pwnedpasswords.com/range/'+pre,{headers:{'Add-Padding':'true'}}).then(r=>r.text());
         const line=cache[pre].split('\n').find(l=>l.startsWith(suf));
@@ -1291,7 +1473,7 @@ function openHealth(){
     }catch(e){ pwnBox.textContent='Não consegui consultar agora: '+e.message; pwnBtn.textContent='Tentar de novo'; }
     pwnBtn.disabled=false;
   }},'Verificar vazamentos');
-  const m=modal({title:'Saúde das senhas',body:h('div',{},
+  const m=modal({title:'Saúde das senhas'+(PREFS.space==='prof'?' · Profissional':PREFS.space==='pessoal'?' · Pessoal':''),body:h('div',{},
     h('div',{class:'stats'},
       h('div',{class:'stat'},h('div',{class:'n',style:`color:${score>=80?'var(--ok)':score>=50?'var(--warn)':'var(--bad)'}`},score+'%'),h('div',{class:'small muted'},'nota geral')),
       h('div',{class:'stat'},h('div',{class:'n'},weak.length),h('div',{class:'small muted'},'fracas')),
@@ -1337,7 +1519,8 @@ function openSettings(focus){
     PWA?h('div',{class:'sec',id:'secApp'},h('h3',{},'📲 App instalado'),appPanel()):h('div',{class:'sec',id:'secApp'},h('h3',{},'📲 App no aparelho'),h('p',{class:'small muted'},'Ícone próprio, tela cheia, abre na hora, funciona sem internet e com a digital.'),appCodeBox()),
     h('div',{class:'sec',id:'secPin'},h('h3',{},'⚡ Desbloqueio rápido com PIN'),pinPanel()),
     h('div',{class:'sec'},h('h3',{},'🗑 Lixeira'),h('p',{class:'small muted'},`${TRASH.length} item(ns). O que você exclui fica 30 dias antes de sumir.`),h('button',{class:'btn',onclick:()=>{m.close();openTrash();}},'Abrir lixeira')),
-    h('div',{class:'sec'},h('h3',{},'📥 Importar'),h('p',{class:'small muted'},'Traga senhas do Keep ou de qualquer texto.'),h('button',{class:'btn',onclick:()=>{m.close();openImport();}},'Importar do Keep / texto')),
+    h('div',{class:'sec'},h('h3',{},'📥 Importar em lote'),h('p',{class:'small muted'},'Baixe a planilha modelo, preencha e traga tudo de uma vez. Também aceita texto do Keep e CSV do Chrome.'),h('button',{class:'btn',onclick:()=>{m.close();openImport();}},'Abrir importação e modelo')),
+    h('div',{class:'sec'},h('h3',{},'👤 Pessoal e 💼 Profissional'),h('p',{class:'small muted'},'Separe de uma vez as senhas que já estão no cofre.'),h('button',{class:'btn',onclick:()=>{m.close();openOrganize();}},'Separar senhas')),
     h('div',{class:'sec'},h('h3',{},'🎲 Gerador de senhas'),h('p',{class:'small muted'},'Gere uma senha sem salvar nada (ex.: pra Wi-Fi).'),generatorPanel()),
     h('div',{class:'sec'},h('h3',{},'🔑 Trocar senha mestra'),h('p',{class:'small muted'},'Recriptografa tudo com a nova senha.'),PWA?h('p',{class:'small'},'Por segurança, isso só é feito pelo link do Google.'):h('button',{class:'btn',onclick:()=>{m.close();openChangeMaster();}},'Trocar senha mestra')),
     PWA?null:h('div',{class:'sec'},h('h3',{},'🧩 Extensão do Chrome (preencher no PC)'),
@@ -1377,7 +1560,7 @@ function openExport(){
   if(!confirm('O CSV mostra TODAS as senhas em texto aberto. Continuar?')) return;
   const q=s=>'"'+String(s||'').replace(/"/g,'""')+'"';
   const extra=i=>[i.notes,...(i.fields||[]).map(x=>x.label+': '+x.value),i.recEmail?'E-mail de recuperação: '+i.recEmail:''].filter(Boolean).join('\n');
-  const csv=['name,url,username,password,totp,note,category,email,login,cpf,recovery_email'].concat(ITEMS.map(i=>[i.name,fullUrl(i.url),i.email||i.login||i.cpf,i.pass,i.otp,extra(i),i.cat,i.email,i.login,i.cpf,i.recEmail].map(q).join(','))).join('\n');
+  const csv=['name,url,username,password,totp,note,category,email,login,cpf,recovery_email,space'].concat(ITEMS.map(i=>[i.name,fullUrl(i.url),i.email||i.login||i.cpf,i.pass,i.otp,extra(i),i.cat,i.email,i.login,i.cpf,i.recEmail,spaceOf(i)].map(q).join(','))).join('\n');
   const ta=h('textarea',{rows:12,class:'mono small',readonly:true}); ta.value=csv;
   const m=modal({title:'Exportar CSV',wide:true,body:h('div',{},h('p',{class:'small muted'},'Formato aceito pelo Bitwarden, Proton Pass e Google Senhas.'),ta),
     foot:[h('button',{class:'btn',onclick:()=>{ try{ const a=h('a',{href:URL.createObjectURL(new Blob([csv],{type:'text/csv'})),download:'cofre-senhas.csv'}); document.body.append(a); a.click(); a.remove(); }catch{ toast('Download bloqueado: copie o texto'); } }},'Baixar arquivo'),

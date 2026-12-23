@@ -213,6 +213,12 @@ body.compact .card .sub{font-size:12px}
 .toast{display:flex;align-items:center;white-space:nowrap}
 #pin{font-size:28px;letter-spacing:12px;text-align:center;padding:12px}
 .list>*{min-width:0} .list{grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr))}
+.spaces{max-width:1100px;margin:0 auto;padding:0 16px 2px;display:flex;gap:6px}
+.spaces button{flex:1;max-width:200px;border:1px solid var(--line);background:transparent;border-radius:10px;padding:7px 8px;font-size:13px;color:var(--muted);white-space:nowrap}
+.spaces button.on{background:var(--panel2);color:var(--text);border-color:var(--accent);font-weight:600}
+.spaces b{font-weight:500;opacity:.7;margin-left:4px}
+.orgrow{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.orgrow .seg button{opacity:.55} .orgrow .seg button.on{opacity:1;background:var(--accent);color:#fff}
 /* app instalado: respeita a área do relógio e da barra do sistema */
 header{padding-top:env(safe-area-inset-top)}
 @media (display-mode:standalone){ body{overscroll-behavior-y:none} button,.card,.chips{-webkit-user-select:none;user-select:none} }
