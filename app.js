@@ -646,7 +646,7 @@ function appPanel(){ // ⚙ no app instalado
   const box=h('div');
   const draw=()=>{ box.innerHTML=''; const b=bioData();
     if(PWA.install) box.append(h('p',{class:'small muted'},'Coloque o Cofre na tela inicial, com ícone próprio e tela cheia.'),h('button',{class:'btn primary',onclick:async()=>{ const e=PWA.install; PWA.install=null; await e.prompt(); draw(); }},'📲 Instalar o app'));
-    else if(!matchMedia('(display-mode:standalone)').matches&&!navigator.standalone) box.append(h('p',{class:'small muted'},'Para instalar: no Chrome, menu ⋮ → "Instalar app" (ou "Adicionar à tela inicial"). No iPhone, abra no Safari → Compartilhar → "Adicionar à Tela de Início".'));
+    else if(!matchMedia('(display-mode:standalone)').matches&&!navigator.standalone) box.append(h('p',{class:'small muted'},'Para instalar: no Chrome, menu ⋮ → "Instalar app" (ou "Adicionar à tela inicial"). No iPhone, abra no Safari → Compartilhar → "Adicionar à Tela de Início".'),/iPhone|iPad/.test(navigator.userAgent)?h('button',{class:'btn',onclick:()=>copy('cofreapp1.'+btoa(JSON.stringify({u:PWA.conf.u,t:PWA.conf.t})),'Código copiado: cole ao abrir pelo ícone',true)},'Copiar código para o ícone'):null);
     box.append(h('h3',{style:'margin-top:14px'},'👆 Digital ou rosto'));
     if(b) box.append(h('p',{class:'small muted'},`✔ Ativo neste aparelho até ${new Date(b.exp).toLocaleDateString('pt-BR')}. Depois pede a senha mestra uma vez, para você não esquecer dela.`),h('button',{class:'btn danger',onclick:()=>{ bioClear(); draw(); toast('Digital desativada neste aparelho'); }},'Desativar'));
     else { const go=h('button',{class:'btn primary',onclick:async()=>{ go.disabled=true; try{ await bioSet(); toast('Digital ativada ✔'); draw(); }catch(e){ go.disabled=false; toast(e.name==='NotAllowedError'?'Cancelado':e.message); } }},'Ativar digital ou rosto');
@@ -656,6 +656,44 @@ function appPanel(){ // ⚙ no app instalado
   };
   draw(); document.addEventListener('cofre-install',()=>{ if(box.isConnected) draw(); }); return box;
 }
+/* ---------- QR code (feito aqui, sem site de fora) — texto em bytes, correção nível L, versões 1 a 20 ---------- */
+function qrMatrix(text){
+  const EC=[7,10,15,20,26,18,20,24,30,18,20,24,26,30,22,24,28,30,28,28], NB=[1,1,1,1,1,2,2,2,2,4,4,4,4,4,6,6,6,6,7,8];
+  const data=TE.encode(text), raw=v=>{ let r=(16*v+128)*v+64; if(v>=2){ const n=Math.floor(v/7)+2; r-=(25*n-10)*n-55; if(v>=7) r-=36; } return r>>3; };
+  let v=1; while(v<=20&&raw(v)-EC[v-1]*NB[v-1]<data.length+(v<10?2:3)) v++; if(v>20) throw new Error('texto grande demais para QR');
+  const cap=raw(v)-EC[v-1]*NB[v-1], bits=[], put=(x,n)=>{ for(let i=n-1;i>=0;i--) bits.push(x>>>i&1); };
+  put(4,4); put(data.length,v<10?8:16); data.forEach(b=>put(b,8)); put(0,Math.min(4,cap*8-bits.length)); while(bits.length%8) bits.push(0);
+  const cw=[]; for(let i=0;i<bits.length;i+=8) cw.push(parseInt(bits.slice(i,i+8).join(''),2)); for(let p=236;cw.length<cap;p^=253) cw.push(p);
+  // Reed-Solomon
+  const mul=(a,b)=>{ let z=0; for(let i=7;i>=0;i--){ z=(z<<1)^((z>>>7)*285); z^=(b>>>i&1)*a; } return z; };
+  const el=EC[v-1], nb=NB[v-1], gen=Array(el).fill(0); gen[el-1]=1; let root=1;
+  for(let i=0;i<el;i++){ for(let j=0;j<el;j++){ gen[j]=mul(gen[j],root); if(j+1<el) gen[j]^=gen[j+1]; } root=mul(root,2); }
+  const tot=raw(v), short=nb-tot%nb, sl=Math.floor(tot/nb), D=[], C=[]; let k=0;
+  for(let i=0;i<nb;i++){ const d=cw.slice(k,k+=sl-el+(i<short?0:1)), r=Array(el).fill(0); d.forEach(b=>{ const f=b^r.shift(); r.push(0); gen.forEach((g,j)=>r[j]^=mul(g,f)); }); D.push(d); C.push(r); }
+  const out=[]; for(let i=0;i<=sl-el;i++) D.forEach(d=>{ if(i<d.length) out.push(d[i]); }); for(let i=0;i<el;i++) C.forEach(c=>out.push(c[i]));
+  // desenho
+  const n=17+4*v, M=Array.from({length:n},()=>Array(n).fill(0)), F=Array.from({length:n},()=>Array(n).fill(0)), set=(x,y,b)=>{ M[y][x]=b?1:0; F[y][x]=1; };
+  for(let i=0;i<n;i++){ set(6,i,i%2===0); set(i,6,i%2===0); }
+  [[3,3],[n-4,3],[3,n-4]].forEach(([cx,cy])=>{ for(let dy=-4;dy<=4;dy++) for(let dx=-4;dx<=4;dx++){ const m=Math.max(Math.abs(dx),Math.abs(dy)), x=cx+dx, y=cy+dy; if(x>=0&&x<n&&y>=0&&y<n) set(x,y,m!==2&&m!==4); } });
+  const al=[]; if(v>1){ const c=Math.floor(v/7)+2, st=Math.ceil((v*4+4)/(c*2-2))*2; for(let i=0,p=n-7;i<c-1;i++,p-=st) al.unshift(p); al.unshift(6); }
+  al.forEach((y,i)=>al.forEach((x,j)=>{ if((i===0&&j===0)||(i===0&&j===al.length-1)||(i===al.length-1&&j===0)) return; for(let dy=-2;dy<=2;dy++) for(let dx=-2;dx<=2;dx++) set(x+dx,y+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1); }));
+  const fmt=mask=>{ const d=1<<3|mask; let r=d; for(let i=0;i<10;i++) r=(r<<1)^((r>>>9)*0x537); const b=(d<<10|r)^0x5412, g=i=>b>>>i&1;
+    for(let i=0;i<=5;i++) set(8,i,g(i)); set(8,7,g(6)); set(8,8,g(7)); set(7,8,g(8)); for(let i=9;i<15;i++) set(14-i,8,g(i));
+    for(let i=0;i<8;i++) set(n-1-i,8,g(i)); for(let i=8;i<15;i++) set(8,n-15+i,g(i)); set(8,n-8,1); };
+  fmt(0);
+  if(v>=7){ let r=v; for(let i=0;i<12;i++) r=(r<<1)^((r>>>11)*0x1F25); const b=v<<12|r; for(let i=0;i<18;i++){ const a=n-11+i%3, c=Math.floor(i/3); set(a,c,b>>>i&1); set(c,a,b>>>i&1); } }
+  let i=0; for(let right=n-1;right>=1;right-=2){ if(right===6) right=5; for(let vt=0;vt<n;vt++) for(let j=0;j<2;j++){ const x=right-j, y=(right+1&2)===0?n-1-vt:vt; if(!F[y][x]&&i<out.length*8){ M[y][x]=out[i>>3]>>>(7-(i&7))&1; i++; } } }
+  const MK=[(x,y)=>(x+y)%2,(x,y)=>y%2,(x,y)=>x%3,(x,y)=>(x+y)%3,(x,y)=>(Math.floor(x/3)+Math.floor(y/2))%2,(x,y)=>x*y%2+x*y%3,(x,y)=>(x*y%2+x*y%3)%2,(x,y)=>((x+y)%2+x*y%3)%2];
+  const flip=m=>{ for(let y=0;y<n;y++) for(let x=0;x<n;x++) if(!F[y][x]&&MK[m](x,y)===0) M[y][x]^=1; };
+  const score=()=>{ let s=0, dark=0; for(const get of [(a,b)=>M[a][b],(a,b)=>M[b][a]]) for(let a=0;a<n;a++){ let run=0, l=''; for(let b=0;b<n;b++){ const c=get(a,b); l+=c; if(b&&c===get(a,b-1)){ run++; if(run===5) s+=3; else if(run>5) s++; } else run=1; } s+=40*((l.match(/(?=10111010000)/g)||[]).length+(l.match(/(?=00001011101)/g)||[]).length); }
+    for(let y=0;y<n;y++) for(let x=0;x<n;x++){ dark+=M[y][x]; if(x&&y&&M[y][x]===M[y-1][x]&&M[y][x]===M[y][x-1]&&M[y][x]===M[y-1][x-1]) s+=3; } return s+Math.floor(Math.abs(dark*20/(n*n)-10))*10; };
+  let best=0, bs=1e9; for(let m=0;m<8;m++){ flip(m); fmt(m); const s=score(); if(s<bs){ bs=s; best=m; } flip(m); } flip(best); fmt(best); return M;
+}
+function qrCanvas(text,px){
+  const M=qrMatrix(text), n=M.length+8, s=Math.max(3,Math.floor(px/n)), c=h('canvas',{width:n*s,height:n*s,role:'img','aria-label':'QR code para conectar o celular',style:'max-width:100%;height:auto;border-radius:12px;display:block;margin:12px auto'}), x=c.getContext('2d');
+  x.fillStyle='#fff'; x.fillRect(0,0,n*s,n*s); x.fillStyle='#000'; M.forEach((r,j)=>r.forEach((b,i)=>{ if(b) x.fillRect((i+4)*s,(j+4)*s,s,s); })); return c;
+}
+
 function appCodeBox(){ // ⚙ no link do Google: conecta aparelhos ao app instalado
   const box=h('div');
   const show=async renew=>{ box.innerHTML=''; box.append(h('span',{class:'spinner'}));
@@ -664,10 +702,15 @@ function appCodeBox(){ // ⚙ no link do Google: conecta aparelhos ao app instal
       let ok=null; try{ ok=await fetch(r.url,{method:'POST',credentials:'omit',body:JSON.stringify(r.ligar)}).then(x=>x.json()); }catch{}
       if(!ok||!ok.ok){ box.innerHTML=''; box.append(h('p',{class:'small',style:'color:var(--warn)'},(ok&&ok.error)||'A ponte com a planilha não respondeu. Falta clicar em "Permitir" no Google, ou a internet falhou.'),h('button',{class:'btn',onclick:()=>show(false)},'Tentar de novo')); return; }
       const c=btoa(JSON.stringify({u:r.url,t:r.token}));
-      box.append(h('p',{class:'small muted'},'Neste aparelho, toque em "Abrir e conectar". Em outro, abra o cofre por lá ou cole o código. Não mande esse código para ninguém.'),h('div',{class:'row wrap'},
-        h('a',{class:'btn primary',href:r.app+'#c='+encodeURIComponent(c),target:'_blank',rel:'noopener noreferrer'},'Abrir e conectar'),
+      const qrBox=h('div'); let qrT=null;
+      const qrBtn=h('button',{class:'btn primary',onclick:()=>{ clearTimeout(qrT); const abre=!qrBox.firstChild; qrBox.innerHTML=''; qrBtn.textContent=abre?'Esconder QR code':'📷 Mostrar QR code'; if(!abre) return;
+        qrBox.append(qrCanvas(r.app+'#c='+encodeURIComponent(c),340),h('p',{class:'small muted',style:'text-align:center'},'Aponte a câmera do celular e toque no link. Some sozinho em 2 minutos.'));
+        qrBox.scrollIntoView({block:'nearest'}); qrT=setTimeout(()=>{ if(qrBox.firstChild) qrBtn.click(); },120000); }},'📷 Mostrar QR code');
+      box.append(h('p',{class:'small muted'},'Para o celular: toque em "Mostrar QR code" e aponte a câmera dele. Para este aparelho: "Abrir e conectar". Não mostre nem mande isso para ninguém.'),h('div',{class:'row wrap'},
+        qrBtn,
+        h('a',{class:'btn',href:r.app+'#c='+encodeURIComponent(c),target:'_blank',rel:'noopener noreferrer'},'Abrir e conectar'),
         h('button',{class:'btn',onclick:()=>copy('cofreapp1.'+c,'Código copiado',true)},'Copiar código'),
-        h('button',{class:'btn ghost danger',onclick:()=>{ if(confirm('Desconectar TODOS os aparelhos do app? Use se perder o celular. A cópia deles é apagada quando abrirem com internet.')) show(true); }},'Desconectar todos')));
+        h('button',{class:'btn ghost danger',onclick:()=>{ if(confirm('Desconectar TODOS os aparelhos do app? Use se perder o celular. A cópia deles é apagada quando abrirem com internet.')) show(true); }},'Desconectar todos')),qrBox);
     }catch(e){ box.innerHTML=''; box.append(h('p',{class:'small',style:'color:var(--bad)'},'Erro: '+e.message)); } };
   box.append(h('button',{class:'btn',onclick:()=>show(false)},'Conectar um aparelho')); return box;
 }

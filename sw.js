@@ -1,6 +1,6 @@
-/* Guarda o app no aparelho: abre na hora e sem internet. 11c661e387 muda a cada publicação. */
-const V='cofre-11c661e387', ICO='cofre-icones';
-const SHELL=['./','app.css?v=11c661e387','pwa.js?v=11c661e387','app.js?v=11c661e387','manifest.webmanifest','icons/192.png','icons/512.png'];
+/* Guarda o app no aparelho: abre na hora e sem internet. 14dd9c71b6 muda a cada publicação. */
+const V='cofre-14dd9c71b6', ICO='cofre-icones';
+const SHELL=['./','app.css?v=14dd9c71b6','pwa.js?v=14dd9c71b6','app.js?v=14dd9c71b6','manifest.webmanifest','icons/192.png','icons/512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(V).then(c=>c.addAll(SHELL.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('cofre-')&&k!==V&&k!==ICO).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
